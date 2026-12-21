@@ -32,6 +32,7 @@ COLORS = {
     "accent": "#2f6fa3",
     "selection": "#dbe8f4",
     "hover": "#edf1f5",
+    "row_hover": "#eef3f8",   # table row under the mouse pointer
     "accent_hover": "#285f8c",
     "disabled_bg": "#eef0f3",
     "disabled_text": "#a3acb6",
@@ -58,11 +59,50 @@ STATUS_COLORS = {
     logic.STATUS_NOT_COMPARED: "#7a68c9",
 }
 
+# Dark navigation sidebar (the only dark part of the window)
+SIDEBAR = {
+    "bg": "#1e2a3a",
+    "hover": "#2a3a4f",
+    "active": "#2f6fa3",
+    "text": "#dbe3ec",
+    "muted": "#8b9bb0",
+    "focus": "#8fb8dc",       # keyboard focus ring around a sidebar item
+}
+
+# Pages: (key, sidebar icon, label shown in the sidebar and as the page title)
+PAGES = [
+    ("dashboard", "\u25c9", "Overview"),
+    ("evidence", "\u25a3", "Evidence"),
+    ("metadata", "\u2630", "Metadata"),
+    ("suspicious", "\u26a0", "Suspicious"),
+    ("ransom", "\u2709", "Ransom notes"),
+    ("backup", "\u21c4", "Backup"),
+    ("report", "\u25a4", "Report"),
+]
+
+STEPS = ["Evidence", "Investigate", "Review", "Report"]
+
+SHORTCUTS = [("Ctrl+O", "Select evidence"), ("Ctrl+R", "Run"), ("Ctrl+S", "Save report")]
+
 FONT = "DejaVu Sans"
 MONO = "DejaVu Sans Mono"
 
 ALL_FILES = "All files"
 ALL_STATUSES = "All results"
+
+# Extra Suspicious-page filters opened from the dashboard tiles
+ALL_FLAGGED = "All flagged files"
+SUSPICIOUS_EXTENSIONS = "Suspicious extensions"
+
+
+def round_rect(canvas, x1, y1, x2, y2, r, **options):
+    """
+    Draw a rounded rectangle on a canvas. smooth=True curves each corner point
+    over about r / 2 pixels; the points between corners keep the edges straight.
+    """
+    points = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
+              x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
+    return canvas.create_polygon(points, smooth=True, **options)
 
 
 class ForensicApp(tk.Tk):
@@ -82,16 +122,27 @@ class ForensicApp(tk.Tk):
         self.progress_var = tk.StringVar(value="No investigation has been run yet.")
         self.results = None
         self.report_text = ""
+        self.report_saved = False
         self.busy = False
         self.task_queue = queue.Queue()
         self.action_buttons = []
+        self.current_page = None
+        self.toast = None
+        self.toast_job = None
+        self.table_rows = {}      # table -> {row id: the record shown in that row}
+        self.hovered_rows = {}    # table -> row id highlighted under the pointer
+        self.sorted_by = {}       # table -> (column, reverse) chosen by the user
 
         self._configure_style()
         self._make_dot_images()
-        self._build_header()
-        self._build_status_bar()
-        self._build_notebook()
+        self._make_row_menu()
+        self._build_sidebar()
+        self._build_main_area()
         self._update_dashboard()
+        self.evidence_var.trace_add("write", lambda *_: self._update_steps())
+        self._update_steps()
+        self._bind_shortcuts()
+        self.show_page("dashboard")
         self.after(100, self._poll_queue)
 
     # ------------------------------------------------------------------
@@ -108,23 +159,18 @@ class ForensicApp(tk.Tk):
                         troughcolor=c["bg"], focuscolor=c["accent"],
                         selectbackground=c["selection"], selectforeground=c["text"],
                         insertcolor=c["text"], font=(FONT, 10))
-        style.configure("Header.TFrame", background=c["surface"])
-        style.configure("Header.TLabel", font=(FONT, 15))
+        style.configure("Main.TFrame", background=c["bg"])
+        style.configure("PageTitle.TLabel", background=c["bg"], font=(FONT, 15))
         style.configure("Status.TFrame", background=c["bg"])
         style.configure("Status.TLabel", background=c["bg"])
         style.configure("Muted.TLabel", foreground=c["muted"])
         style.configure("Section.TLabel", font=(FONT, 11, "bold"))
-        style.configure("CardValue.TLabel", font=(FONT, 22))
-        style.configure("CardCaption.TLabel", foreground=c["muted"], font=(FONT, 9))
 
-        style.configure("TNotebook", background=c["bg"], borderwidth=1,
-                        tabmargins=(8, 8, 8, 0))
-        style.configure("TNotebook.Tab", background=c["bg"], foreground=c["muted"],
-                        lightcolor=c["bg"], padding=(14, 6))
-        style.map("TNotebook.Tab",
-                  background=[("selected", c["surface"]), ("active", c["hover"])],
-                  lightcolor=[("selected", c["surface"]), ("active", c["hover"])],
-                  foreground=[("selected", c["text"]), ("active", c["text"])])
+        # The notebook only holds the pages; its tab strip is hidden because
+        # pages are chosen from the sidebar.
+        style.configure("Hidden.TNotebook", background=c["bg"], borderwidth=1,
+                        tabmargins=0)
+        style.layout("Hidden.TNotebook.Tab", [])
 
         style.configure("TButton", padding=(12, 5), focusthickness=0)
         style.map("TButton",
@@ -235,7 +281,8 @@ class ForensicApp(tk.Tk):
         Create a Treeview table with scrollbars.
         columns = list of (id, heading, width, anchor, stretch)
         dots=True adds a narrow first column for the coloured status dot.
-        Clicking a heading sorts the table by that column.
+        Clicking a heading sorts the table by that column. The row under the
+        mouse pointer is highlighted and right-clicking it opens the row menu.
         """
         frame = ttk.Frame(parent)
         tree = ttk.Treeview(frame, columns=[c[0] for c in columns],
@@ -256,7 +303,33 @@ class ForensicApp(tk.Tk):
         x_scroll.grid(row=1, column=0, sticky="ew")
         frame.rowconfigure(0, weight=1)
         frame.columnconfigure(0, weight=1)
+        self.table_rows[tree] = {}
+        tree.bind("<Button-3>", lambda e: self._show_row_menu(e, tree))
+        tree.tag_configure("hover", background=COLORS["row_hover"])
+        tree.bind("<Motion>", lambda e: self._hover_row(tree, tree.identify_row(e.y)))
+        # Leaving and scrolling both change what is under the pointer. While the
+        # right-click menu is open the highlight stays, to mark the row it is for.
+        for sequence in ("<Leave>", "<MouseWheel>", "<Button-4>", "<Button-5>"):
+            tree.bind(sequence, lambda e: self.row_menu.winfo_ismapped()
+                      or self._hover_row(tree, ""))
+        # A selected row keeps the selection colour, not the hover colour
+        tree.bind("<<TreeviewSelect>>",
+                  lambda e: self._hover_row(tree, self.hovered_rows.get(tree)))
         return frame, tree
+
+    def _hover_row(self, tree, row):
+        """Highlight one row (or none) of a table as being under the pointer."""
+        old = self.hovered_rows.pop(tree, None)
+        if old and tree.exists(old):
+            tree.item(old, tags=())
+        if row and row not in tree.selection():
+            tree.item(row, tags=("hover",))
+            self.hovered_rows[tree] = row
+
+    def _add_row(self, tree, record, values, image=""):
+        """Add a table row and remember which record it shows."""
+        row = tree.insert("", "end", values=values, image=image)
+        self.table_rows[tree][row] = record
 
     def _sort_table(self, tree, column, reverse):
         """Sort a table by a column (numbers numerically, text alphabetically)."""
@@ -272,10 +345,130 @@ class ForensicApp(tk.Tk):
         for position, (_, item) in enumerate(rows):
             tree.move(item, "", position)
         tree.heading(column, command=lambda: self._sort_table(tree, column, not reverse))
+        self.sorted_by[tree] = (column, reverse)
+
+    def _resort(self, tree):
+        """Put a refilled table back into the order the user chose."""
+        if tree in self.sorted_by:
+            self._sort_table(tree, *self.sorted_by[tree])
+
+    def _clear_table(self, tree):
+        tree.delete(*tree.get_children(""))
+        self.table_rows[tree] = {}
+        self.hovered_rows.pop(tree, None)
+
+    def _make_search(self, parent, on_change):
+        """
+        Search box with a grey placeholder. Returns its StringVar; on_change()
+        is called on every change. The placeholder is a label lying over the
+        empty entry, so it is never part of the search text.
+        """
+        var = tk.StringVar()
+        entry = ttk.Entry(parent, textvariable=var, width=22)
+        entry.pack(side="right")
+        hint = tk.Label(entry, text="Search files\u2026", bg=COLORS["surface"],
+                        fg=COLORS["muted"], font=(FONT, 10), bd=0, padx=0, pady=0,
+                        cursor="xterm")
+
+        def show_hint(focused):
+            if focused or var.get():
+                hint.place_forget()
+            else:
+                hint.place(x=7, rely=0.5, anchor="w")
+
+        def changed(*_):
+            show_hint(entry.instate(["focus"]))
+            on_change()
+
+        hint.bind("<Button-1>", lambda e: entry.focus_set())
+        entry.bind("<FocusIn>", lambda e: show_hint(True))
+        entry.bind("<FocusOut>", lambda e: show_hint(False))
+        var.trace_add("write", changed)
+        show_hint(False)
+        return var
 
     @staticmethod
-    def _clear_table(tree):
-        tree.delete(*tree.get_children(""))
+    def _matches_search(record, search_var):
+        """Case-insensitive search on the relative path; empty matches all."""
+        return search_var.get().casefold() in record["relative_path"].casefold()
+
+    # ------------------------------------------------------------------
+    # Right-click menu of the tables
+    # ------------------------------------------------------------------
+
+    def _make_row_menu(self):
+        """One menu shared by the tables; _show_row_menu() fills in its items."""
+        c = COLORS
+        self.row_menu = tk.Menu(self, tearoff=0, bg=c["surface"], fg=c["text"],
+                                activebackground=c["selection"],
+                                activeforeground=c["text"],
+                                disabledforeground=c["disabled_text"],
+                                relief="solid", bd=1, activeborderwidth=0,
+                                font=(FONT, 10))
+        self.row_menu.bind("<Unmap>", lambda e: [self._hover_row(tree, "")
+                                                 for tree in list(self.hovered_rows)])
+
+    def _show_row_menu(self, event, tree):
+        """
+        Open the menu for the clicked row, disabling what cannot be done. A
+        backup row has two files behind it, so its items name the one they copy.
+        """
+        row = tree.identify_row(event.y)        # "" on empty space or a heading
+        record = self.table_rows[tree].get(row)
+        sha256 = path = show = evidence = None
+        if record is not None:
+            if tree in (self.metadata_tree, self.suspicious_tree):
+                evidence = record
+            else:           # a ransom note or a backup row: find its evidence file
+                evidence = next((f for f in self.results["files"]
+                                 if f["relative_path"] == record["relative_path"]), None)
+            if evidence is not None:
+                sha256, path = evidence["sha256"], evidence["path"]
+            else:           # a backup row for a file that is only in the backup
+                sha256 = record["backup_sha256"]
+                path = os.path.join(self.results["backup"]["backup_folder"],
+                                    record["relative_path"])
+            if tree in (self.suspicious_tree, self.ransom_tree):
+                show = lambda: self._select_row(tree, row)
+            elif evidence is not None:
+                show = lambda: self._show_in_suspicious(evidence)
+        if tree is self.backup_tree:
+            backup_only = record is not None and evidence is None
+            copies = [("evidence SHA-256", evidence and evidence["sha256"]),
+                      ("backup SHA-256", record and record["backup_sha256"]),
+                      ("backup path" if backup_only else "evidence path", path)]
+            items = [("Copy " + what, value, "Copied " + what) for what, value in copies]
+        else:
+            items = [("Copy SHA-256", sha256, "Copied"), ("Copy full path", path, "Copied")]
+        self.row_menu.delete(0, "end")
+        for label, value, message in items:
+            self.row_menu.add_command(
+                label=label, state="normal" if value else "disabled",
+                command=lambda value=value, message=message: self._copy(value, message))
+        self.row_menu.add_command(label="Show details", command=show or "",
+                                  state="normal" if show else "disabled")
+        self._hover_row(tree, row)
+        self.row_menu.tk_popup(event.x_root, event.y_root)
+
+    def _copy(self, text, message):
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.show_toast(message)
+
+    def _select_row(self, tree, row):
+        """Select a row; the table's own handler then shows its details."""
+        if tree.exists(row):
+            tree.selection_set(row)
+            tree.focus(row)
+            tree.see(row)
+
+    def _show_in_suspicious(self, record):
+        """Show one evidence file, selected, on the Suspicious page."""
+        self.open_suspicious(ALL_FILES)
+        self.update_idletasks()         # lay the table out before scrolling to it
+        for row, shown in self.table_rows[self.suspicious_tree].items():
+            if shown is record:
+                self._select_row(self.suspicious_tree, row)
 
     def _note(self, parent, text):
         """Small muted explanatory text."""
@@ -286,32 +479,99 @@ class ForensicApp(tk.Tk):
     # Window layout
     # ------------------------------------------------------------------
 
-    def _build_header(self):
-        header = ttk.Frame(self, style="Header.TFrame", padding=(18, 12))
-        header.pack(fill="x")
-        ttk.Label(header, text="File Encryption Investigator",
-                  style="Header.TLabel").pack(anchor="w")
-        tk.Frame(self, height=1, bg=COLORS["border"]).pack(fill="x")
+    def _build_sidebar(self):
+        """Dark navigation sidebar: app name, page links and shortcut hints."""
+        sb = SIDEBAR
+        sidebar = tk.Frame(self, bg=sb["bg"], width=196)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+        tk.Label(sidebar, text="File Encryption Investigator", bg=sb["bg"], fg="#ffffff",
+                 font=(FONT, 12, "bold"), wraplength=160, justify="left",
+                 anchor="w").pack(fill="x", padx=20, pady=(20, 24))
 
-    def _build_status_bar(self):
-        bar = ttk.Frame(self, style="Status.TFrame", padding=(14, 5))
+        self.nav_items = {}
+        for key, icon, label in PAGES:
+            # Items can be reached with Tab and opened with Enter or space; the
+            # focused item gets a light ring (highlight) around it.
+            item = tk.Frame(sidebar, bg=sb["bg"], cursor="hand2", takefocus=1,
+                            highlightthickness=2, highlightbackground=sb["bg"],
+                            highlightcolor=sb["focus"])
+            item.pack(fill="x", padx=10, pady=1)
+            for sequence in ("<Return>", "<KP_Enter>", "<space>"):
+                item.bind(sequence, lambda e, k=key: self.show_page(k))
+            icon_label = tk.Label(item, text=icon, width=2, bg=sb["bg"], font=(FONT, 11))
+            icon_label.pack(side="left", padx=(6, 6), pady=5)
+            text_label = tk.Label(item, text=label, bg=sb["bg"], font=(FONT, 10))
+            text_label.pack(side="left")
+            for widget in (item, icon_label, text_label):
+                widget.bind("<Enter>", lambda e, k=key: self._paint_nav(k, hover=True))
+                widget.bind("<Leave>", lambda e, k=key: self._paint_nav(k))
+                widget.bind("<Button-1>", lambda e, k=key: self.show_page(k))
+            self.nav_items[key] = (item, icon_label, text_label)
+
+        hints = tk.Frame(sidebar, bg=sb["bg"])
+        hints.pack(side="bottom", fill="x", padx=14, pady=(0, 18))
+        for row, (keys, action) in enumerate(SHORTCUTS):
+            tk.Label(hints, text=keys, bg=sb["bg"], fg=sb["muted"],
+                     font=(FONT, 9)).grid(row=row, column=0, sticky="w", pady=1)
+            tk.Label(hints, text=action, bg=sb["bg"], fg=sb["muted"],
+                     font=(FONT, 9)).grid(row=row, column=1, sticky="w", padx=(8, 0))
+
+    def _paint_nav(self, key, hover=False):
+        """Colour one sidebar item: active page, hovered, or normal."""
+        sb = SIDEBAR
+        if key == self.current_page:
+            bg, fg, icon_fg = sb["active"], "#ffffff", "#ffffff"
+        elif hover:
+            bg, fg, icon_fg = sb["hover"], "#ffffff", sb["text"]
+        else:
+            bg, fg, icon_fg = sb["bg"], sb["text"], sb["muted"]
+        item, icon_label, text_label = self.nav_items[key]
+        item.configure(bg=bg, highlightbackground=bg)
+        icon_label.configure(bg=bg, fg=icon_fg)
+        text_label.configure(bg=bg, fg=fg)
+
+    def show_page(self, key):
+        """Show one page and highlight it in the sidebar."""
+        self.notebook.select(self.tabs[key])
+        self.current_page = key
+        self.page_title_var.set(dict((k, label) for k, _, label in PAGES)[key])
+        for other in self.nav_items:
+            self._paint_nav(other)
+
+    def _on_tab_changed(self, _event=None):
+        """Keep title and sidebar in sync if the page changes by any other route."""
+        selected = self.notebook.select()
+        for key, frame in self.tabs.items():
+            if str(frame) == selected and key != self.current_page:
+                self.show_page(key)
+
+    def _build_main_area(self):
+        """Light area right of the sidebar: page title, step bar, pages, status bar."""
+        main = ttk.Frame(self, style="Main.TFrame")
+        main.pack(side="left", fill="both", expand=True)
+        self.main_area = main
+
+        header = ttk.Frame(main, style="Main.TFrame", padding=(20, 16, 18, 10))
+        header.pack(fill="x")
+        self.page_title_var = tk.StringVar()
+        ttk.Label(header, textvariable=self.page_title_var,
+                  style="PageTitle.TLabel").pack(side="left")
+        self._build_step_bar(header)
+
+        bar = ttk.Frame(main, style="Status.TFrame", padding=(20, 5))
         bar.pack(side="bottom", fill="x")
-        tk.Frame(self, height=1, bg=COLORS["border"]).pack(side="bottom", fill="x")
+        tk.Frame(main, height=1, bg=COLORS["border"]).pack(side="bottom", fill="x")
         ttk.Label(bar, textvariable=self.status_var, style="Status.TLabel").pack(side="left")
 
-    def _build_notebook(self):
-        self.notebook = ttk.Notebook(self)
-        self.notebook.pack(fill="both", expand=True, padx=8, pady=(4, 8))
+        # takefocus=False: the hidden tabs must not be switched with the arrow keys
+        self.notebook = ttk.Notebook(main, style="Hidden.TNotebook", takefocus=False)
+        self.notebook.pack(fill="both", expand=True, padx=(18, 16), pady=(0, 14))
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self.tabs = {}
-        for key, title in [("dashboard", "Dashboard"),
-                           ("evidence", "Select Evidence"),
-                           ("metadata", "File Metadata"),
-                           ("suspicious", "Suspicious Files"),
-                           ("ransom", "Ransom Notes"),
-                           ("backup", "Backup Comparison"),
-                           ("report", "Investigation Report")]:
+        for key, _, _ in PAGES:
             frame = ttk.Frame(self.notebook, padding=14)
-            self.notebook.add(frame, text=title)
+            self.notebook.add(frame)
             self.tabs[key] = frame
         self._build_dashboard_tab(self.tabs["dashboard"])
         self._build_evidence_tab(self.tabs["evidence"])
@@ -322,14 +582,111 @@ class ForensicApp(tk.Tk):
         self._build_report_tab(self.tabs["report"])
 
     # ------------------------------------------------------------------
+    # Step bar, keyboard shortcuts and toast messages
+    # ------------------------------------------------------------------
+
+    def _build_step_bar(self, parent):
+        """Canvas showing the four investigation steps; drawn by _update_steps()."""
+        self.step_font = tkfont.Font(family=FONT, size=10)
+        self.step_bold = tkfont.Font(family=FONT, size=10, weight="bold")
+        widths = [self.step_bold.measure(name) for name in STEPS]
+        # circle (24) + gap (8) + label, with 44 px connectors between steps
+        width = sum(24 + 8 + w for w in widths) + 44 * (len(STEPS) - 1) + 4
+        self.step_canvas = tk.Canvas(parent, width=width, height=28, bg=COLORS["bg"],
+                                     highlightthickness=0, bd=0)
+        self.step_canvas.pack(side="right")
+
+    def _update_steps(self):
+        """Redraw the step bar from the current state of the investigation."""
+        if self.busy:
+            done, current = 1, 1
+        elif self.report_saved:
+            done, current = 4, None
+        elif self.report_text:
+            done, current = 3, 3
+        elif self.results is not None:
+            done, current = 2, 2
+        elif self.evidence_var.get():
+            done, current = 1, 1
+        else:
+            done, current = 0, 0
+        c = COLORS
+        canvas = self.step_canvas
+        canvas.delete("all")
+        x, cy, r = 2, 14, 11
+        for index, name in enumerate(STEPS):
+            if index < done:
+                canvas.create_oval(x, cy - r, x + 2 * r, cy + r, fill=c["accent"],
+                                   outline=c["accent"])
+                canvas.create_text(x + r, cy, text="\u2713", fill="#ffffff",
+                                   font=(FONT, 10, "bold"))
+                label_colour, font = c["text"], self.step_font
+            elif index == current:
+                canvas.create_oval(x + 1, cy - r + 1, x + 2 * r - 1, cy + r - 1,
+                                   fill=c["surface"], outline=c["accent"], width=2)
+                canvas.create_text(x + r, cy, text=str(index + 1), fill=c["accent"],
+                                   font=(FONT, 9, "bold"))
+                label_colour, font = c["text"], self.step_bold
+            else:
+                canvas.create_oval(x, cy - r, x + 2 * r, cy + r, fill=c["bg"],
+                                   outline=c["scroll_active"])
+                canvas.create_text(x + r, cy, text=str(index + 1), fill=c["muted"],
+                                   font=(FONT, 9))
+                label_colour, font = c["muted"], self.step_font
+            x += 2 * r + 8
+            canvas.create_text(x, cy, text=name, anchor="w", fill=label_colour, font=font)
+            x += self.step_bold.measure(name)
+            if index < len(STEPS) - 1:
+                line_colour = c["accent"] if index + 1 < done else c["scroll"]
+                canvas.create_line(x + 10, cy, x + 34, cy, fill=line_colour, width=2)
+                x += 44
+
+    def _bind_shortcuts(self):
+        """Ctrl+O, Ctrl+R and Ctrl+S; ignored while a task is running."""
+        actions = {"o": self._choose_evidence, "r": self._start_investigation,
+                   "s": self._save_report}
+        for letter, action in actions.items():
+            for key in (letter, letter.upper()):        # also with Caps Lock on
+                self.bind("<Control-{}>".format(key),
+                          lambda e, a=action: self._run_shortcut(a))
+
+    def _run_shortcut(self, action):
+        if not self.busy:
+            action()
+        return "break"
+
+    def show_toast(self, message):
+        """Show a short message bottom-right that disappears after 3 seconds."""
+        self._hide_toast()
+        font = tkfont.Font(family=FONT, size=10)
+        width, height = font.measure(message) + 58, 38
+        toast = tk.Canvas(self.main_area, width=width, height=height,
+                          bg=COLORS["surface"], highlightthickness=0, bd=0)
+        round_rect(toast, 0, 0, width - 1, height - 1, 14, fill=SIDEBAR["bg"])
+        toast.create_text(18, height // 2, text="\u2713", anchor="w", fill="#7ccf96",
+                          font=(FONT, 10, "bold"))
+        toast.create_text(40, height // 2, text=message, anchor="w", fill="#ffffff",
+                          font=font)
+        toast.place(in_=self.notebook, relx=1.0, rely=1.0, x=-14, y=-14, anchor="se")
+        self.toast = toast
+        self.toast_job = self.after(3000, self._hide_toast)
+
+    def _hide_toast(self):
+        if self.toast_job is not None:
+            self.after_cancel(self.toast_job)
+            self.toast_job = None
+        if self.toast is not None:
+            self.toast.destroy()
+            self.toast = None
+
+    # ------------------------------------------------------------------
     # A. Dashboard
     # ------------------------------------------------------------------
 
     def _build_dashboard_tab(self, tab):
-        self.card_vars = {}
+        # Five clickable tiles drawn on canvases; see _draw_tiles()
         cards = ttk.Frame(tab)
         cards.pack(fill="x")
-        title_height = tkfont.Font(font=(FONT, 10)).metrics("linespace") + 2
         card_list = [
             ("total", "Total files examined"),
             ("suspicious", "Potentially suspicious files"),
@@ -337,44 +694,44 @@ class ForensicApp(tk.Tk):
             ("ransom", "Ransom-note indicators found"),
             ("status", "Investigation status"),
         ]
+        self.tiles = {}
         for column, (key, title) in enumerate(card_list):
-            card = tk.Frame(cards, bg=COLORS["surface"], pady=12,
-                            highlightthickness=1, highlightbackground=COLORS["border"],
-                            highlightcolor=COLORS["border"])
+            canvas = tk.Canvas(cards, width=100, height=110, bg=COLORS["surface"],
+                               highlightthickness=0, bd=0, cursor="hand2")
             # Cards sit in even columns; odd columns are fixed 8 px gaps so that
             # every card gets exactly the same width.
-            card.grid(row=0, column=2 * column, sticky="nsew")
+            canvas.grid(row=0, column=2 * column, sticky="nsew")
             cards.columnconfigure(2 * column, weight=1, uniform="cards")
             if column:
                 cards.columnconfigure(2 * column - 1, minsize=8)
-            value_var = tk.StringVar(value="0")
-            caption_var = tk.StringVar(value="")
-            # Titles get two lines of room so the numbers line up; the small
-            # right margin lets "Not started" fit at the minimum window width.
-            card.rowconfigure(0, minsize=2 * title_height)
-            ttk.Label(card, text=title, style="Muted.TLabel",
-                      wraplength=160).grid(row=0, column=0, sticky="nw", padx=(12, 2))
-            value = ttk.Label(card, textvariable=value_var, style="CardValue.TLabel")
-            value.grid(row=1, column=0, sticky="w", padx=(12, 2), pady=(4, 2))
-            ttk.Label(card, textvariable=caption_var, style="CardCaption.TLabel",
-                      wraplength=160).grid(row=2, column=0, sticky="w", padx=(12, 2))
-            self.card_vars[key] = (value_var, caption_var, value)
+            canvas.bind("<Configure>", lambda e: self._draw_tiles())
+            canvas.bind("<Enter>", lambda e, k=key: self._hover_tile(k, True))
+            canvas.bind("<Leave>", lambda e, k=key: self._hover_tile(k, False))
+            canvas.bind("<Button-1>", lambda e, k=key: self._open_tile(k))
+            self.tiles[key] = {"canvas": canvas, "title": title, "value": "0",
+                               "caption": "", "colour": COLORS["text"], "hover": False}
 
-        # Classification breakdown
+        # Classification breakdown: stacked bar with a legend underneath
         breakdown = ttk.LabelFrame(tab, text="Classification breakdown", padding=12)
         breakdown.pack(fill="x", pady=(14, 0))
-        self.class_vars = {}
-        for column, label in enumerate(logic.CLASSIFICATIONS):
-            cell = ttk.Frame(breakdown)
-            cell.grid(row=0, column=column, sticky="w", padx=(0, 30))
-            ttk.Label(cell, image=self.dots[label]).pack(side="left")
-            var = tk.StringVar(value="{}: 0".format(label))
-            ttk.Label(cell, textvariable=var).pack(side="left", padx=(6, 0))
-            self.class_vars[label] = var
+        self.class_counts = dict.fromkeys(logic.CLASSIFICATIONS, 0)
+        self.hovered_class = None
+        self.legend_font = tkfont.Font(family=FONT, size=10)
+        self.class_bar = tk.Canvas(breakdown, width=100, height=18, bg=COLORS["surface"],
+                                   highlightthickness=0, bd=0)
+        self.class_bar.pack(fill="x")
+        self.class_bar.bind("<Button-1>", self._click_empty_bar)
+        self.class_legend = tk.Canvas(breakdown, width=100, height=20,
+                                      bg=COLORS["surface"], highlightthickness=0, bd=0)
+        self.class_legend.pack(fill="x", pady=(8, 0))
+        for canvas in (self.class_bar, self.class_legend):
+            canvas.bind("<Configure>", lambda e: self._draw_breakdown())
         self.backup_summary_var = tk.StringVar(value="Backup comparison: not performed.")
-        ttk.Label(breakdown, textvariable=self.backup_summary_var,
-                  style="Muted.TLabel").grid(row=1, column=0, columnspan=4,
-                                             sticky="w", pady=(10, 0))
+        backup_summary = ttk.Label(breakdown, textvariable=self.backup_summary_var,
+                                   style="Muted.TLabel", justify="left")
+        backup_summary.pack(anchor="w", pady=(10, 0))
+        breakdown.bind("<Configure>", lambda e: backup_summary.configure(
+            wraplength=max(200, e.width - 40)))
 
         # Explanation panels
         lower = ttk.Frame(tab)
@@ -397,8 +754,7 @@ class ForensicApp(tk.Tk):
                       "extensions": ("0", ""), "ransom": ("0", ""),
                       "status": ("Running" if self.busy else "Not started",
                                  "Select evidence and start an investigation.")}
-            for label in logic.CLASSIFICATIONS:
-                self.class_vars[label].set("{}: 0".format(label))
+            self.class_counts = dict.fromkeys(logic.CLASSIFICATIONS, 0)
             self.backup_summary_var.set("Backup comparison: not performed.")
         else:
             s = logic.summarise(self.results)
@@ -409,16 +765,14 @@ class ForensicApp(tk.Tk):
                                "{} possible encryption indicator(s)".format(
                                    s["possible_encryption"])),
                 "extensions": (str(s["suspicious_extensions"]),
-                               "Ransomware-associated or unfamiliar"),
+                               "Ransomware-linked or unfamiliar"),
                 "ransom": (str(s["ransom_notes"]),
                            "{} with medium/high confidence".format(
                                s["ransom_notes_strong"])),
                 "status": ("Running" if self.busy else "Completed",
                            "Finished {}".format(self.results["completed"])),
             }
-            for label in logic.CLASSIFICATIONS:
-                self.class_vars[label].set("{}: {}".format(
-                    label, s["by_classification"][label]))
+            self.class_counts = s["by_classification"]
             backup = s["backup"]
             if backup:
                 self.backup_summary_var.set(
@@ -429,13 +783,146 @@ class ForensicApp(tk.Tk):
             else:
                 self.backup_summary_var.set("Backup comparison: not performed.")
         for key, (value, caption) in values.items():
-            value_var, caption_var, label = self.card_vars[key]
-            value_var.set(value)
-            caption_var.set(caption)
-        if self.results is not None and not self.busy:
-            alert = int(self.card_vars["suspicious"][0].get()) > 0
-            self.card_vars["suspicious"][2].configure(
-                foreground=CLASS_COLORS[logic.POSSIBLE_ENCRYPTION] if alert else COLORS["text"])
+            self.tiles[key].update(value=value, caption=caption, colour=COLORS["text"])
+        if self.results is not None and int(values["suspicious"][0]) > 0:
+            self.tiles["suspicious"]["colour"] = CLASS_COLORS[logic.POSSIBLE_ENCRYPTION]
+        self._draw_tiles()
+        self._draw_breakdown()
+
+    def _draw_tiles(self):
+        """Redraw the dashboard tiles to their current width, all the same height."""
+        title_font = tkfont.Font(family=FONT, size=9)
+        title_height = 2 * title_font.metrics("linespace")
+        value_height = tkfont.Font(family=FONT, size=22).metrics("linespace")
+        drawn, height = [], 0
+        for key, tile in self.tiles.items():
+            canvas = tile["canvas"]
+            width = canvas.winfo_width()
+            if width <= 1:          # not laid out yet; <Configure> will redraw
+                continue
+            canvas.delete("all")
+            title = canvas.create_text(12, 12, text=tile["title"], anchor="nw",
+                                       width=width - 20, fill=COLORS["muted"],
+                                       font=title_font)
+            top = max(12 + title_height, canvas.bbox(title)[3]) + 4
+            # The status word uses a smaller font, and any value shrinks further
+            # if it would not fit across a narrow tile.
+            size = 17 if key == "status" else 22
+            while size > 11 and tkfont.Font(family=FONT, size=size).measure(
+                    tile["value"]) > width - 18:
+                size -= 1
+            canvas.create_text(12, top + value_height // 2, text=tile["value"],
+                               anchor="w", fill=tile["colour"], font=(FONT, size))
+            bottom = top + value_height + 2
+            if tile["caption"]:
+                caption = canvas.create_text(12, bottom, text=tile["caption"],
+                                             anchor="nw", width=width - 20,
+                                             fill=COLORS["muted"], font=title_font)
+                bottom = canvas.bbox(caption)[3]
+            height = max(height, bottom + 12)
+            drawn.append((tile, width))
+        for tile, width in drawn:
+            canvas = tile["canvas"]
+            if int(canvas.cget("height")) != height:
+                canvas.configure(height=height)
+            border = round_rect(canvas, 0, 0, width - 1, height - 1, 20,
+                                fill=COLORS["surface"], tags="border",
+                                outline=COLORS["accent" if tile["hover"] else "border"])
+            canvas.tag_lower(border)
+
+    def _hover_tile(self, key, hover):
+        tile = self.tiles[key]
+        tile["hover"] = hover
+        tile["canvas"].itemconfigure("border",
+                                     outline=COLORS["accent" if hover else "border"])
+
+    def _open_tile(self, key):
+        """Open the page that lists what a dashboard tile counts."""
+        if key == "status":
+            self.show_page("evidence" if self.results is None else "report")
+        elif self.results is None:
+            self._toast_no_results()
+        elif key == "total":
+            self.show_page("metadata")
+        elif key == "suspicious":
+            self.open_suspicious(ALL_FLAGGED)
+        elif key == "extensions":
+            self.open_suspicious(SUSPICIOUS_EXTENSIONS)
+        else:
+            self.show_page("ransom")
+
+    def _draw_breakdown(self):
+        """Redraw the stacked classification bar and its legend."""
+        bar = self.class_bar
+        width = bar.winfo_width()
+        if width <= 1:
+            return
+        # No <Leave> fires for a segment that is deleted under the pointer
+        self.hovered_class = None
+        bar.configure(cursor="")
+        bar.delete("all")
+        total = sum(self.class_counts.values())
+        if not total:
+            bar.create_rectangle(0, 0, width, 18, fill=COLORS["border"], width=0)
+        running = 0
+        for index, label in enumerate(logic.CLASSIFICATIONS):
+            count = self.class_counts[label]
+            if not count:
+                continue
+            left = round(width * running / total)
+            running += count
+            tag = "segment{}".format(index)
+            bar.create_rectangle(left, 0, round(width * running / total), 18,
+                                 fill=CLASS_COLORS[label], width=0, tags=tag)
+            bar.tag_bind(tag, "<Enter>", lambda e, c=label: self._hover_segment(c))
+            bar.tag_bind(tag, "<Leave>", lambda e: self._hover_segment(None))
+            bar.tag_bind(tag, "<Button-1>", lambda e, c=label: self.open_suspicious(c))
+        self._draw_legend()
+
+    def _draw_legend(self):
+        """
+        List every classification with its count, wrapping onto more lines when
+        narrow. While a bar segment is hovered, show only that one.
+        """
+        legend, font = self.class_legend, self.legend_font
+        width = legend.winfo_width()
+        if width <= 1:
+            return
+        legend.delete("all")
+        line = font.metrics("linespace") + 4
+        x, y = 0, line // 2
+        for label in logic.CLASSIFICATIONS:
+            text = "{}: {}".format(label, self.class_counts[label])
+            needed = 16 + font.measure(text)
+            if x and x + needed > width:
+                x, y = 0, y + line
+            if self.hovered_class is None:
+                legend.create_image(x, y, image=self.dots[label], anchor="w")
+                legend.create_text(x + 16, y, text=text, anchor="w",
+                                   fill=COLORS["text"], font=font)
+            x += needed + 24
+        if self.hovered_class is None:
+            legend.configure(height=y + line // 2)
+        else:
+            # The height is left alone so the page does not jump while hovering
+            label = self.hovered_class
+            legend.create_image(0, line // 2, image=self.dots[label], anchor="w")
+            legend.create_text(16, line // 2, anchor="w", fill=COLORS["text"], font=font,
+                               text="{}: {}  -  click to list".format(
+                                   label, self.class_counts[label]))
+
+    def _hover_segment(self, label):
+        self.hovered_class = label
+        self.class_bar.configure(cursor="hand2" if label else "")
+        self._draw_legend()
+
+    def _click_empty_bar(self, _event=None):
+        if self.results is None:
+            self._toast_no_results()
+
+    def _toast_no_results(self):
+        self.show_toast("Investigation in progress." if self.busy
+                        else "Run an investigation first.")
 
     # ------------------------------------------------------------------
     # B. Select evidence
@@ -520,7 +1007,10 @@ class ForensicApp(tk.Tk):
 
     def _build_metadata_tab(self, tab):
         self.metadata_count_var = tk.StringVar(value="No files examined yet.")
-        ttk.Label(tab, text="File metadata analysis", style="Section.TLabel").pack(anchor="w")
+        top = ttk.Frame(tab)
+        top.pack(fill="x")
+        ttk.Label(top, text="File metadata analysis", style="Section.TLabel").pack(side="left")
+        self.metadata_search_var = self._make_search(top, self._fill_metadata)
         self._note(tab, "'Created' may show when the evidence was copied. Click a heading to sort.").pack(anchor="w", pady=(2, 8))
         frame, self.metadata_tree = self._make_table(tab, [
             ("name", "File name", 230, "w", False),
@@ -539,8 +1029,13 @@ class ForensicApp(tk.Tk):
 
     def _fill_metadata(self):
         self._clear_table(self.metadata_tree)
+        if self.results is None:
+            self.metadata_count_var.set("No files examined yet.")
+            return
         for record in self.results["files"]:
-            self.metadata_tree.insert("", "end", values=(
+            if not self._matches_search(record, self.metadata_search_var):
+                continue
+            self._add_row(self.metadata_tree, record, (
                 record["name"],
                 record["extension"] or "(none)",
                 "{:,}".format(record["size"]) if record["size"] is not None else "?",
@@ -551,8 +1046,12 @@ class ForensicApp(tk.Tk):
                 record["changed"],
                 record["sha256"] or "Not available",
             ))
+        self._resort(self.metadata_tree)
+        count = str(len(self.results["files"]))
+        if self.metadata_search_var.get():
+            count = "{} of {}".format(len(self.table_rows[self.metadata_tree]), count)
         self.metadata_count_var.set("{} files listed from {}".format(
-            len(self.results["files"]), self.results["evidence_folder"]))
+            count, self.results["evidence_folder"]))
 
     # ------------------------------------------------------------------
     # D. Suspicious file detection
@@ -564,11 +1063,14 @@ class ForensicApp(tk.Tk):
         ttk.Label(top, text="Suspicious file detection", style="Section.TLabel").pack(
             side="left")
         self.class_filter = ttk.Combobox(top, state="readonly", width=32,
-                                         values=[ALL_FILES] + logic.CLASSIFICATIONS)
+                                         values=[ALL_FILES, ALL_FLAGGED,
+                                                 SUSPICIOUS_EXTENSIONS]
+                                         + logic.CLASSIFICATIONS)
         self.class_filter.set(ALL_FILES)
         self.class_filter.bind("<<ComboboxSelected>>", lambda e: self._fill_suspicious())
         self.class_filter.pack(side="right")
-        ttk.Label(top, text="Show:").pack(side="right", padx=(0, 6))
+        ttk.Label(top, text="Show:").pack(side="right", padx=(16, 6))
+        self.suspicious_search_var = self._make_search(top, self._fill_suspicious)
         self._note(tab, "A suspicious extension alone is not proof of encryption.").pack(
             anchor="w", pady=(2, 8))
 
@@ -581,7 +1083,7 @@ class ForensicApp(tk.Tk):
             ("class", "Classification", 245, "w", False),
             ("indicator", "Main indicator", 520, "w", True),
         ], dots=True)
-        self.suspicious_tree.bind("<<TreeviewSelect>>", self._show_file_details)
+        self.suspicious_tree.bind("<<TreeviewSelect>>", self._show_file_details, add="+")
         panes.add(frame, weight=3)
 
         lower = ttk.Frame(panes)
@@ -599,24 +1101,56 @@ class ForensicApp(tk.Tk):
         panes.add(lower, weight=2)
 
     def _fill_suspicious(self):
+        selection = self.suspicious_tree.selection()
+        selected = (self.table_rows[self.suspicious_tree][selection[0]]
+                    if selection else None)
         self._clear_table(self.suspicious_tree)
-        if self.results is None:
-            return
-        wanted = self.class_filter.get()
-        for index, record in enumerate(self.results["files"]):
-            if wanted != ALL_FILES and record["classification"] != wanted:
-                continue
-            main = record["indicators"][0] if record["indicators"] else "No indicators found"
-            entropy = "{:.2f}".format(record["entropy"]) if record["entropy"] is not None else "-"
-            self.suspicious_tree.insert("", "end", iid=str(index), values=(
-                record["relative_path"], record["extension"] or "(none)", entropy,
-                record["classification"], main), image=self.dots.get(record["classification"], ""))
+        if self.results is not None:
+            wanted = self.class_filter.get()
+            for record in self.results["files"]:
+                if not (self._matches_filter(record, wanted)
+                        and self._matches_search(record, self.suspicious_search_var)):
+                    continue
+                main = record["indicators"][0] if record["indicators"] else "No indicators found"
+                entropy = "{:.2f}".format(record["entropy"]) if record["entropy"] is not None else "-"
+                self._add_row(self.suspicious_tree, record, (
+                    record["relative_path"], record["extension"] or "(none)", entropy,
+                    record["classification"], main), self.dots.get(record["classification"], ""))
+            self._resort(self.suspicious_tree)
+        # The details pane must never describe a file that is no longer selected
+        for row, record in self.table_rows[self.suspicious_tree].items():
+            if record is selected:
+                self._select_row(self.suspicious_tree, row)
+                return
+        if self.results is not None or selected is not None:
+            self._set_text(self.details_text, "Select a file in the table above.")
+
+    @staticmethod
+    def _matches_filter(record, wanted):
+        """True if a file record belongs in the chosen Suspicious-page filter."""
+        if wanted == ALL_FILES:
+            return True
+        if wanted == ALL_FLAGGED:
+            return record["classification"] != logic.NORMAL
+        if wanted == SUSPICIOUS_EXTENSIONS:
+            flags = record["flags"]
+            return bool(flags.get("ransomware_extension")
+                        or flags.get("unfamiliar_extension"))
+        return record["classification"] == wanted
+
+    def open_suspicious(self, filter_value):
+        """Show the Suspicious page with the given filter applied."""
+        # A leftover search would hide rows that the dashboard just counted
+        self.suspicious_search_var.set("")
+        self.class_filter.set(filter_value)
+        self._fill_suspicious()
+        self.show_page("suspicious")
 
     def _show_file_details(self, _event=None):
         selection = self.suspicious_tree.selection()
-        if not selection or self.results is None:
+        if not selection:
             return
-        record = self.results["files"][int(selection[0])]
+        record = self.table_rows[self.suspicious_tree][selection[0]]
         lines = [
             "File:            {}".format(record["relative_path"]),
             "Classification:  {}".format(record["classification"]),
@@ -668,7 +1202,7 @@ class ForensicApp(tk.Tk):
             ("confidence", "Confidence", 115, "w", False),
             ("reason", "Why the file was flagged", 480, "w", True),
         ], dots=True)
-        self.ransom_tree.bind("<<TreeviewSelect>>", self._show_ransom_preview)
+        self.ransom_tree.bind("<<TreeviewSelect>>", self._show_ransom_preview, add="+")
         panes.add(frame, weight=2)
         lower = ttk.Frame(panes)
         ttk.Label(lower, text="Safe text preview (read-only, defanged)").pack(
@@ -680,10 +1214,11 @@ class ForensicApp(tk.Tk):
     def _fill_ransom_notes(self):
         self._clear_table(self.ransom_tree)
         notes = self.results["ransom_notes"]
-        for index, note in enumerate(notes):
-            self.ransom_tree.insert("", "end", iid=str(index), values=(
+        for note in notes:
+            self._add_row(self.ransom_tree, note, (
                 note["name"], note["location"], note["confidence"],
-                "; ".join(note["reasons"])), image=self.dots.get(note["confidence"], ""))
+                "; ".join(note["reasons"])), self.dots.get(note["confidence"], ""))
+        self._resort(self.ransom_tree)
         if notes:
             self._set_text(self.ransom_preview, "Select a file above to see why it was "
                                                 "flagged and a safe preview of its text.")
@@ -692,9 +1227,9 @@ class ForensicApp(tk.Tk):
 
     def _show_ransom_preview(self, _event=None):
         selection = self.ransom_tree.selection()
-        if not selection or self.results is None:
+        if not selection:
             return
-        note = self.results["ransom_notes"][int(selection[0])]
+        note = self.table_rows[self.ransom_tree][selection[0]]
         lines = ["File:        {}".format(note["relative_path"]),
                  "Location:    {}".format(note["location"]),
                  "Confidence:  {}".format(note["confidence"]),
@@ -717,7 +1252,8 @@ class ForensicApp(tk.Tk):
         self.status_filter.set(ALL_STATUSES)
         self.status_filter.bind("<<ComboboxSelected>>", lambda e: self._fill_backup())
         self.status_filter.pack(side="right")
-        ttk.Label(top, text="Show:").pack(side="right", padx=(0, 6))
+        ttk.Label(top, text="Show:").pack(side="right", padx=(16, 6))
+        self.backup_search_var = self._make_search(top, self._fill_backup)
         self._note(tab, "Files are matched by relative path and compared by size and SHA-256 "
                         "hash.").pack(anchor="w", pady=(2, 8))
 
@@ -771,19 +1307,21 @@ class ForensicApp(tk.Tk):
             return "{:,}".format(value) if value is not None else "-"
 
         for row in backup["rows"]:
-            if wanted != ALL_STATUSES and row["status"] != wanted:
+            if (wanted != ALL_STATUSES and row["status"] != wanted
+                    or not self._matches_search(row, self.backup_search_var)):
                 continue
-            self.backup_tree.insert("", "end", values=(
+            self._add_row(self.backup_tree, row, (
                 row["relative_path"], row["status"], size(row["evidence_size"]),
                 size(row["backup_size"]), short(row["evidence_sha256"]),
-                short(row["backup_sha256"]), row["notes"]), image=self.dots.get(row["status"], ""))
+                short(row["backup_sha256"]), row["notes"]), self.dots.get(row["status"], ""))
+        self._resort(self.backup_tree)
 
     def _start_backup_comparison(self):
         if self.busy:
             return
         if self.results is None:
             messagebox.showinfo("Backup comparison", "Run the investigation of the "
-                                "evidence folder first (Select Evidence tab).", parent=self)
+                                "evidence folder first (Evidence page).", parent=self)
             return
         if not self.backup_var.get():
             self._choose_backup()
@@ -810,10 +1348,13 @@ class ForensicApp(tk.Tk):
         self._fill_backup()
         self._update_dashboard()
         self.report_text = ""
+        self.report_saved = False
+        self._update_steps()
         self._set_text(self.report_view, "Backup results changed. Press 'Generate Report' "
                                          "to create an updated report.")
         self._log("Backup comparison completed.")
         self.status_var.set("Backup comparison completed.")
+        self.show_toast("Backup comparison complete")
 
     # ------------------------------------------------------------------
     # G. Investigation report
@@ -848,6 +1389,8 @@ class ForensicApp(tk.Tk):
             messagebox.showerror("Report", "The report could not be generated:\n{}".format(
                 error), parent=self)
             return False
+        self.report_saved = False
+        self._update_steps()
         self._set_text(self.report_view, self.report_text)
         self._log("Investigation report generated.")
         self.status_var.set("Report generated. Use 'Save Report as .txt' to keep it.")
@@ -869,10 +1412,11 @@ class ForensicApp(tk.Tk):
         except (ValueError, OSError) as error:
             messagebox.showerror("Report not saved", str(error), parent=self)
             return
+        self.report_saved = True
+        self._update_steps()
         self._log("Report saved to {}".format(saved))
         self.status_var.set("Report saved: {}".format(saved))
-        messagebox.showinfo("Report saved", "The report was saved to:\n{}".format(saved),
-                            parent=self)
+        self.show_toast("Report saved: {}".format(os.path.basename(saved)))
 
     # ------------------------------------------------------------------
     # Running the investigation in a background thread
@@ -890,9 +1434,15 @@ class ForensicApp(tk.Tk):
             return
         self.results = None
         self.report_text = ""
-        for tree in (self.metadata_tree, self.suspicious_tree, self.ransom_tree,
-                     self.backup_tree):
-            self._clear_table(tree)
+        self.report_saved = False
+        # A new run starts unfiltered. Clearing a search box also refills its
+        # table, which empties it while there are no results.
+        self.class_filter.set(ALL_FILES)
+        self.status_filter.set(ALL_STATUSES)
+        for search_var in (self.metadata_search_var, self.suspicious_search_var,
+                           self.backup_search_var):
+            search_var.set("")
+        self._clear_table(self.ransom_tree)
         self._set_busy(True, "Investigation in progress (read-only)...")
         self._update_dashboard()
         self._run_in_background(
@@ -953,13 +1503,13 @@ class ForensicApp(tk.Tk):
             self.configure(cursor="")
         if message:
             self.status_var.set(message)
+        self._update_steps()
 
     def _on_investigation_done(self, results):
         self.results = results
         self._fill_metadata()
         self._fill_suspicious()
         self._fill_observations()
-        self._set_text(self.details_text, "Select a file in the table above.")
         self._fill_ransom_notes()
         self._fill_backup()
         self._update_dashboard()
@@ -970,7 +1520,10 @@ class ForensicApp(tk.Tk):
             "Investigation completed: {} files, {} potentially suspicious, {} ransom-note "
             "indicator(s).".format(summary["total_files"], summary["potentially_suspicious"],
                                    summary["ransom_notes"]))
-        self.notebook.select(self.tabs["dashboard"])
+        self._update_steps()
+        self.show_page("dashboard")
+        self.show_toast("Investigation complete: {} files examined".format(
+            summary["total_files"]))
 
 
 def main():
