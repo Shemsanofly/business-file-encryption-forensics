@@ -65,6 +65,7 @@ SIDEBAR = {
     "active": "#2f6fa3",
     "text": "#dbe3ec",
     "muted": "#8b9bb0",
+    "focus": "#8fb8dc",       # keyboard focus ring around a sidebar item
 }
 
 # Pages: (key, sidebar icon, label shown in the sidebar and as the page title)
@@ -327,10 +328,16 @@ class ForensicApp(tk.Tk):
 
         self.nav_items = {}
         for key, icon, label in PAGES:
-            item = tk.Frame(sidebar, bg=sb["bg"], cursor="hand2")
+            # Items can be reached with Tab and opened with Enter or space; the
+            # focused item gets a light ring (highlight) around it.
+            item = tk.Frame(sidebar, bg=sb["bg"], cursor="hand2", takefocus=1,
+                            highlightthickness=2, highlightbackground=sb["bg"],
+                            highlightcolor=sb["focus"])
             item.pack(fill="x", padx=10, pady=1)
+            for sequence in ("<Return>", "<KP_Enter>", "<space>"):
+                item.bind(sequence, lambda e, k=key: self.show_page(k))
             icon_label = tk.Label(item, text=icon, width=2, bg=sb["bg"], font=(FONT, 11))
-            icon_label.pack(side="left", padx=(8, 6), pady=7)
+            icon_label.pack(side="left", padx=(6, 6), pady=5)
             text_label = tk.Label(item, text=label, bg=sb["bg"], font=(FONT, 10))
             text_label.pack(side="left")
             for widget in (item, icon_label, text_label):
@@ -340,12 +347,12 @@ class ForensicApp(tk.Tk):
             self.nav_items[key] = (item, icon_label, text_label)
 
         hints = tk.Frame(sidebar, bg=sb["bg"])
-        hints.pack(side="bottom", fill="x", padx=20, pady=(0, 18))
+        hints.pack(side="bottom", fill="x", padx=14, pady=(0, 18))
         for row, (keys, action) in enumerate(SHORTCUTS):
             tk.Label(hints, text=keys, bg=sb["bg"], fg=sb["muted"],
                      font=(FONT, 9)).grid(row=row, column=0, sticky="w", pady=1)
             tk.Label(hints, text=action, bg=sb["bg"], fg=sb["muted"],
-                     font=(FONT, 9)).grid(row=row, column=1, sticky="w", padx=(10, 0))
+                     font=(FONT, 9)).grid(row=row, column=1, sticky="w", padx=(8, 0))
 
     def _paint_nav(self, key, hover=False):
         """Colour one sidebar item: active page, hovered, or normal."""
@@ -357,7 +364,7 @@ class ForensicApp(tk.Tk):
         else:
             bg, fg, icon_fg = sb["bg"], sb["text"], sb["muted"]
         item, icon_label, text_label = self.nav_items[key]
-        item.configure(bg=bg)
+        item.configure(bg=bg, highlightbackground=bg)
         icon_label.configure(bg=bg, fg=icon_fg)
         text_label.configure(bg=bg, fg=fg)
 
@@ -368,6 +375,13 @@ class ForensicApp(tk.Tk):
         self.page_title_var.set(dict((k, label) for k, _, label in PAGES)[key])
         for other in self.nav_items:
             self._paint_nav(other)
+
+    def _on_tab_changed(self, _event=None):
+        """Keep title and sidebar in sync if the page changes by any other route."""
+        selected = self.notebook.select()
+        for key, frame in self.tabs.items():
+            if str(frame) == selected and key != self.current_page:
+                self.show_page(key)
 
     def _build_main_area(self):
         """Light area right of the sidebar: page title, step bar, pages, status bar."""
@@ -387,8 +401,10 @@ class ForensicApp(tk.Tk):
         tk.Frame(main, height=1, bg=COLORS["border"]).pack(side="bottom", fill="x")
         ttk.Label(bar, textvariable=self.status_var, style="Status.TLabel").pack(side="left")
 
-        self.notebook = ttk.Notebook(main, style="Hidden.TNotebook")
+        # takefocus=False: the hidden tabs must not be switched with the arrow keys
+        self.notebook = ttk.Notebook(main, style="Hidden.TNotebook", takefocus=False)
         self.notebook.pack(fill="both", expand=True, padx=(18, 16), pady=(0, 14))
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self.tabs = {}
         for key, _, _ in PAGES:
             frame = ttk.Frame(self.notebook, padding=14)
@@ -556,17 +572,21 @@ class ForensicApp(tk.Tk):
         breakdown = ttk.LabelFrame(tab, text="Classification breakdown", padding=12)
         breakdown.pack(fill="x", pady=(14, 0))
         self.class_vars = {}
-        for column, label in enumerate(logic.CLASSIFICATIONS):
+        # Two rows of two, so that large counts still fit at the minimum width
+        for index, label in enumerate(logic.CLASSIFICATIONS):
             cell = ttk.Frame(breakdown)
-            cell.grid(row=0, column=column, sticky="w", padx=(0, 30))
+            cell.grid(row=index // 2, column=index % 2, sticky="w", padx=(0, 40),
+                      pady=(0, 6))
             ttk.Label(cell, image=self.dots[label]).pack(side="left")
             var = tk.StringVar(value="{}: 0".format(label))
             ttk.Label(cell, textvariable=var).pack(side="left", padx=(6, 0))
             self.class_vars[label] = var
         self.backup_summary_var = tk.StringVar(value="Backup comparison: not performed.")
-        ttk.Label(breakdown, textvariable=self.backup_summary_var,
-                  style="Muted.TLabel").grid(row=1, column=0, columnspan=4,
-                                             sticky="w", pady=(10, 0))
+        backup_summary = ttk.Label(breakdown, textvariable=self.backup_summary_var,
+                                   style="Muted.TLabel", justify="left")
+        backup_summary.grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        breakdown.bind("<Configure>", lambda e: backup_summary.configure(
+            wraplength=max(200, e.width - 40)))
 
         # Explanation panels
         lower = ttk.Frame(tab)
