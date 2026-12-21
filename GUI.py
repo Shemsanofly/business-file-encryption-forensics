@@ -2,8 +2,6 @@
 GUI.py - Tkinter user interface for the
          BUSINESS FILE ENCRYPTION FORENSIC INVESTIGATOR
 
-Scenario 19: A business computer contains encrypted files.
-
 This file contains ONLY the graphical user interface. All investigation work
 (metadata, detection rules, ransom notes, backup comparison, hashing and the
 report) is done by logic.py.
@@ -269,17 +267,12 @@ class ForensicApp(tk.Tk):
         header = ttk.Frame(self, style="Panel.TFrame", padding=(18, 12))
         header.pack(fill="x")
         ttk.Label(header, text=logic.APP_TITLE, style="Title.TLabel").pack(anchor="w")
-        ttk.Label(header, style="PanelMuted.TLabel",
-                  text="Scenario 19 - examination of inaccessible / encrypted business "
-                       "files.  Read-only analysis: evidence is never modified, "
-                       "executed, decrypted or restored.").pack(anchor="w", pady=(2, 0))
         tk.Frame(self, height=2, bg=COLORS["accent_dark"]).pack(fill="x")
 
     def _build_status_bar(self):
         bar = ttk.Frame(self, style="Panel.TFrame", padding=(14, 5))
         bar.pack(side="bottom", fill="x")
         ttk.Label(bar, textvariable=self.status_var, style="Panel.TLabel").pack(side="left")
-        ttk.Label(bar, text="Mode: READ-ONLY", style="PanelMuted.TLabel").pack(side="right")
 
     def _build_notebook(self):
         self.notebook = ttk.Notebook(self)
@@ -352,32 +345,14 @@ class ForensicApp(tk.Tk):
         # Explanation panels
         lower = ttk.Frame(tab)
         lower.pack(fill="both", expand=True, pady=(14, 0))
-        lower.columnconfigure(0, weight=3, uniform="lower")
-        lower.columnconfigure(1, weight=2, uniform="lower")
+        lower.columnconfigure(0, weight=1)
         lower.rowconfigure(0, weight=1)
 
         explain = ttk.LabelFrame(lower, text="Identification is not decryption", padding=10)
-        explain.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        explain.grid(row=0, column=0, sticky="nsew")
         frame, text = self._make_text(explain, height=10)
         frame.pack(fill="both", expand=True)
         self._set_text(text, logic.IDENTIFICATION_VS_DECRYPTION)
-
-        safety = ttk.LabelFrame(lower, text="Forensic safety rules applied", padding=10)
-        safety.grid(row=0, column=1, sticky="nsew")
-        frame, text = self._make_text(safety, height=10)
-        frame.pack(fill="both", expand=True)
-        self._set_text(text, "\n".join([
-            "\u2022 Only folders you explicitly select are examined.",
-            "\u2022 Files are opened read-only; nothing is modified, renamed, "
-            "deleted, encrypted or restored.",
-            "\u2022 Metadata is recorded before content is read.",
-            "\u2022 SHA-256 hashes support integrity checks.",
-            "\u2022 Suspicious files are never executed.",
-            "\u2022 Symbolic links are not followed.",
-            "\u2022 Links in ransom notes are defanged and never opened.",
-            "\u2022 A suspicious extension alone is never treated as proof.",
-            "\u2022 Reports cannot be saved inside the evidence or backup folder.",
-        ]))
 
     def _update_dashboard(self):
         """Refresh dashboard figures from the latest results."""
@@ -473,10 +448,7 @@ class ForensicApp(tk.Tk):
         ttk.Label(run_box, textvariable=self.progress_var,
                   style="Muted.TLabel").grid(row=1, column=1, sticky="w", pady=(4, 0))
 
-        self._note(tab, "Only the folders selected above are examined. Files are opened "
-                        "read-only and are never executed. For best practice, examine a "
-                        "forensic copy of the evidence rather than the original "
-                        "media.").grid(row=3, column=0, sticky="w", pady=(10, 0))
+        self._note(tab, "Only the folders selected above are examined, read-only.").grid(row=3, column=0, sticky="w", pady=(10, 0))
 
         log_box = ttk.LabelFrame(tab, text="Activity log", padding=10)
         log_box.grid(row=4, column=0, sticky="nsew", pady=(12, 0))
@@ -514,12 +486,7 @@ class ForensicApp(tk.Tk):
     def _build_metadata_tab(self, tab):
         self.metadata_count_var = tk.StringVar(value="No files examined yet.")
         ttk.Label(tab, text="File metadata analysis", style="Section.TLabel").pack(anchor="w")
-        self._note(tab, "Metadata is read before any content is read. 'Created' is "
-                        "shown where the operating system and file system record it "
-                        "(note: copying evidence gives files a new creation time). "
-                        "'Metadata changed' is the Linux ctime. Click a column heading "
-                        "to sort.").pack(anchor="w",
-                                                                         pady=(2, 8))
+        self._note(tab, "Click a column heading to sort.").pack(anchor="w", pady=(2, 8))
         frame, self.metadata_tree = self._make_table(tab, [
             ("name", "File name", 230, "w", False),
             ("ext", "Extension", 105, "w", False),
@@ -567,12 +534,7 @@ class ForensicApp(tk.Tk):
         self.class_filter.bind("<<ComboboxSelected>>", lambda e: self._fill_suspicious())
         self.class_filter.pack(side="right")
         ttk.Label(top, text="Show:").pack(side="right", padx=(0, 6))
-        self._note(tab, "Important: a suspicious extension alone is NOT proof of "
-                        "encryption. 'Possible encryption indicator' requires suspicious "
-                        "CONTENT (random-looking data or a damaged file header) together "
-                        "with a suspicious name or a second content indicator. Select a "
-                        "file to see every indicator.").pack(anchor="w",
-                                                                       pady=(2, 8))
+        self._note(tab, "A suspicious extension alone is not proof of encryption.").pack(anchor="w", pady=(2, 8))
 
         panes = ttk.PanedWindow(tab, orient="vertical")
         panes.pack(fill="both", expand=True)
@@ -660,11 +622,7 @@ class ForensicApp(tk.Tk):
     def _build_ransom_tab(self, tab):
         ttk.Label(tab, text="Ransom-note investigation", style="Section.TLabel").pack(
             anchor="w")
-        self._note(tab, "Searches file names (README, DECRYPT, RECOVER, HOW_TO_RESTORE, "
-                        "...) and text patterns (encryption claims, payment, bitcoin, "
-                        ".onion, deadlines). Notes are shown as plain, defanged text: "
-                        "nothing is executed and no links are opened.").pack(anchor="w",
-                                                                              pady=(2, 8))
+        self._note(tab, "Notes are shown as plain, defanged text; no links are opened.").pack(anchor="w", pady=(2, 8))
         panes = ttk.PanedWindow(tab, orient="vertical")
         panes.pack(fill="both", expand=True)
         frame, self.ransom_tree = self._make_table(panes, [
@@ -715,9 +673,8 @@ class ForensicApp(tk.Tk):
 
     def _build_backup_tab(self, tab):
         ttk.Label(tab, text="Backup comparison", style="Section.TLabel").pack(anchor="w")
-        self._note(tab, "Files are matched by relative path and compared by size and "
-                        "SHA-256 hash. The comparison is read-only: nothing is copied, "
-                        "overwritten or restored.").pack(anchor="w", pady=(2, 8))
+        self._note(tab, "Files are matched by relative path and compared by size and SHA-256 "
+                        "hash.").pack(anchor="w", pady=(2, 8))
 
         controls = ttk.Frame(tab)
         controls.pack(fill="x")
@@ -836,10 +793,7 @@ class ForensicApp(tk.Tk):
                               command=self._generate_report)
         generate.pack(side="right", padx=(0, 8))
         self.action_buttons.extend([save, generate])
-        self._note(tab, "The report separates observed evidence from interpretation and "
-                        "states clearly that no file was decrypted. It cannot be saved "
-                        "inside the evidence or backup folder.").pack(anchor="w",
-                                                                      pady=(2, 8))
+        self._note(tab, "The report cannot be saved inside the evidence or backup folder.").pack(anchor="w", pady=(2, 8))
         frame, self.report_view = self._make_text(tab, height=20, mono=True)
         self.report_view.configure(wrap="none")
         frame.pack(fill="both", expand=True)

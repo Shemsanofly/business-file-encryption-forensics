@@ -2,8 +2,6 @@
 logic.py - Investigation logic for the
            BUSINESS FILE ENCRYPTION FORENSIC INVESTIGATOR
 
-Scenario 19: A business computer contains encrypted files.
-
 This module contains ALL investigation functionality and NO user-interface
 code. GUI.py calls the public functions below:
 
@@ -1058,7 +1056,7 @@ def generate_report(results):
     lines = [
         LINE,
         "  {}".format(APP_TITLE),
-        "  INVESTIGATION REPORT - Scenario 19: Business computer with encrypted files",
+        "  INVESTIGATION REPORT",
         LINE,
         "Report generated     : {} ({})".format(now_text(), time.strftime("%Z")),
         "Investigation start  : {}".format(results["started"]),
