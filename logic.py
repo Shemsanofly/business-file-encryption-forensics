@@ -83,6 +83,13 @@ IDENTIFICATION_VS_DECRYPTION = (
     "encrypted files, so every finding must be interpreted with care."
 )
 
+IDENTIFICATION_VS_DECRYPTION_SHORT = (
+    "This tool identifies possible encryption. It does not decrypt files. "
+    "Identifying encryption means finding indicators that a file may be "
+    "encrypted; decrypting means restoring readable data with the correct key "
+    "and algorithm. Finding encryption does not mean the data can be decrypted."
+)
+
 # ---------------------------------------------------------------------------
 # Reference lists used by the detection rules
 # ---------------------------------------------------------------------------

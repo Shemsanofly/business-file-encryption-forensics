@@ -245,7 +245,7 @@ class ForensicApp(tk.Tk):
             tree.heading("#0", text="")
             tree.column("#0", width=28, minwidth=28, stretch=False)
         for col_id, heading, width, anchor, stretch in columns:
-            tree.heading(col_id, text=heading,
+            tree.heading(col_id, text=heading, anchor=anchor,
                          command=lambda c=col_id: self._sort_table(tree, c, False))
             tree.column(col_id, width=width, minwidth=60, anchor=anchor, stretch=stretch)
         y_scroll = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
@@ -378,15 +378,17 @@ class ForensicApp(tk.Tk):
 
         # Explanation panels
         lower = ttk.Frame(tab)
-        lower.pack(fill="both", expand=True, pady=(14, 0))
+        lower.pack(fill="x", pady=(14, 0))
         lower.columnconfigure(0, weight=1)
-        lower.rowconfigure(0, weight=1)
-
+        
         explain = ttk.LabelFrame(lower, text="Identification is not decryption", padding=10)
         explain.grid(row=0, column=0, sticky="nsew")
-        frame, text = self._make_text(explain, height=10)
-        frame.pack(fill="both", expand=True)
-        self._set_text(text, logic.IDENTIFICATION_VS_DECRYPTION)
+        explain.columnconfigure(0, weight=1)
+        short = ttk.Label(explain, text=logic.IDENTIFICATION_VS_DECRYPTION_SHORT,
+                          style="Muted.TLabel", justify="left", wraplength=900)
+        short.grid(row=0, column=0, sticky="w")
+        explain.bind("<Configure>",
+                     lambda e: short.configure(wraplength=max(200, e.width - 40)))
 
     def _update_dashboard(self):
         """Refresh dashboard figures from the latest results."""
@@ -519,7 +521,7 @@ class ForensicApp(tk.Tk):
     def _build_metadata_tab(self, tab):
         self.metadata_count_var = tk.StringVar(value="No files examined yet.")
         ttk.Label(tab, text="File metadata analysis", style="Section.TLabel").pack(anchor="w")
-        self._note(tab, "Click a column heading to sort.").pack(anchor="w", pady=(2, 8))
+        self._note(tab, "'Created' may show when the evidence was copied. Click a heading to sort.").pack(anchor="w", pady=(2, 8))
         frame, self.metadata_tree = self._make_table(tab, [
             ("name", "File name", 230, "w", False),
             ("ext", "Extension", 105, "w", False),
@@ -608,7 +610,7 @@ class ForensicApp(tk.Tk):
             entropy = "{:.2f}".format(record["entropy"]) if record["entropy"] is not None else "-"
             self.suspicious_tree.insert("", "end", iid=str(index), values=(
                 record["relative_path"], record["extension"] or "(none)", entropy,
-                record["classification"], main), image=self.dots[record["classification"]])
+                record["classification"], main), image=self.dots.get(record["classification"], ""))
 
     def _show_file_details(self, _event=None):
         selection = self.suspicious_tree.selection()
@@ -681,7 +683,7 @@ class ForensicApp(tk.Tk):
         for index, note in enumerate(notes):
             self.ransom_tree.insert("", "end", iid=str(index), values=(
                 note["name"], note["location"], note["confidence"],
-                "; ".join(note["reasons"])), image=self.dots[note["confidence"]])
+                "; ".join(note["reasons"])), image=self.dots.get(note["confidence"], ""))
         if notes:
             self._set_text(self.ransom_preview, "Select a file above to see why it was "
                                                 "flagged and a safe preview of its text.")
@@ -774,7 +776,7 @@ class ForensicApp(tk.Tk):
             self.backup_tree.insert("", "end", values=(
                 row["relative_path"], row["status"], size(row["evidence_size"]),
                 size(row["backup_size"]), short(row["evidence_sha256"]),
-                short(row["backup_sha256"]), row["notes"]), image=self.dots[row["status"]])
+                short(row["backup_sha256"]), row["notes"]), image=self.dots.get(row["status"], ""))
 
     def _start_backup_comparison(self):
         if self.busy:
