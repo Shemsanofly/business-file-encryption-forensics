@@ -58,6 +58,30 @@ STATUS_COLORS = {
     logic.STATUS_NOT_COMPARED: "#7a68c9",
 }
 
+# Dark navigation sidebar (the only dark part of the window)
+SIDEBAR = {
+    "bg": "#1e2a3a",
+    "hover": "#2a3a4f",
+    "active": "#2f6fa3",
+    "text": "#dbe3ec",
+    "muted": "#8b9bb0",
+}
+
+# Pages: (key, sidebar icon, label shown in the sidebar and as the page title)
+PAGES = [
+    ("dashboard", "\u25c9", "Overview"),
+    ("evidence", "\u25a3", "Evidence"),
+    ("metadata", "\u2630", "Metadata"),
+    ("suspicious", "\u26a0", "Suspicious"),
+    ("ransom", "\u2709", "Ransom notes"),
+    ("backup", "\u21c4", "Backup"),
+    ("report", "\u25a4", "Report"),
+]
+
+STEPS = ["Evidence", "Investigate", "Review", "Report"]
+
+SHORTCUTS = [("Ctrl+O", "Select evidence"), ("Ctrl+R", "Run"), ("Ctrl+S", "Save report")]
+
 FONT = "DejaVu Sans"
 MONO = "DejaVu Sans Mono"
 
@@ -82,16 +106,23 @@ class ForensicApp(tk.Tk):
         self.progress_var = tk.StringVar(value="No investigation has been run yet.")
         self.results = None
         self.report_text = ""
+        self.report_saved = False
         self.busy = False
         self.task_queue = queue.Queue()
         self.action_buttons = []
+        self.current_page = None
+        self.toast = None
+        self.toast_job = None
 
         self._configure_style()
         self._make_dot_images()
-        self._build_header()
-        self._build_status_bar()
-        self._build_notebook()
+        self._build_sidebar()
+        self._build_main_area()
         self._update_dashboard()
+        self.evidence_var.trace_add("write", lambda *_: self._update_steps())
+        self._update_steps()
+        self._bind_shortcuts()
+        self.show_page("dashboard")
         self.after(100, self._poll_queue)
 
     # ------------------------------------------------------------------
@@ -108,23 +139,21 @@ class ForensicApp(tk.Tk):
                         troughcolor=c["bg"], focuscolor=c["accent"],
                         selectbackground=c["selection"], selectforeground=c["text"],
                         insertcolor=c["text"], font=(FONT, 10))
-        style.configure("Header.TFrame", background=c["surface"])
-        style.configure("Header.TLabel", font=(FONT, 15))
+        style.configure("Main.TFrame", background=c["bg"])
+        style.configure("PageTitle.TLabel", background=c["bg"], font=(FONT, 15))
         style.configure("Status.TFrame", background=c["bg"])
         style.configure("Status.TLabel", background=c["bg"])
         style.configure("Muted.TLabel", foreground=c["muted"])
         style.configure("Section.TLabel", font=(FONT, 11, "bold"))
         style.configure("CardValue.TLabel", font=(FONT, 22))
+        style.configure("CardStatus.TLabel", font=(FONT, 17))
         style.configure("CardCaption.TLabel", foreground=c["muted"], font=(FONT, 9))
 
-        style.configure("TNotebook", background=c["bg"], borderwidth=1,
-                        tabmargins=(8, 8, 8, 0))
-        style.configure("TNotebook.Tab", background=c["bg"], foreground=c["muted"],
-                        lightcolor=c["bg"], padding=(14, 6))
-        style.map("TNotebook.Tab",
-                  background=[("selected", c["surface"]), ("active", c["hover"])],
-                  lightcolor=[("selected", c["surface"]), ("active", c["hover"])],
-                  foreground=[("selected", c["text"]), ("active", c["text"])])
+        # The notebook only holds the pages; its tab strip is hidden because
+        # pages are chosen from the sidebar.
+        style.configure("Hidden.TNotebook", background=c["bg"], borderwidth=1,
+                        tabmargins=0)
+        style.layout("Hidden.TNotebook.Tab", [])
 
         style.configure("TButton", padding=(12, 5), focusthickness=0)
         style.map("TButton",
@@ -286,32 +315,84 @@ class ForensicApp(tk.Tk):
     # Window layout
     # ------------------------------------------------------------------
 
-    def _build_header(self):
-        header = ttk.Frame(self, style="Header.TFrame", padding=(18, 12))
-        header.pack(fill="x")
-        ttk.Label(header, text="File Encryption Investigator",
-                  style="Header.TLabel").pack(anchor="w")
-        tk.Frame(self, height=1, bg=COLORS["border"]).pack(fill="x")
+    def _build_sidebar(self):
+        """Dark navigation sidebar: app name, page links and shortcut hints."""
+        sb = SIDEBAR
+        sidebar = tk.Frame(self, bg=sb["bg"], width=196)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+        tk.Label(sidebar, text="File Encryption Investigator", bg=sb["bg"], fg="#ffffff",
+                 font=(FONT, 12, "bold"), wraplength=160, justify="left",
+                 anchor="w").pack(fill="x", padx=20, pady=(20, 24))
 
-    def _build_status_bar(self):
-        bar = ttk.Frame(self, style="Status.TFrame", padding=(14, 5))
+        self.nav_items = {}
+        for key, icon, label in PAGES:
+            item = tk.Frame(sidebar, bg=sb["bg"], cursor="hand2")
+            item.pack(fill="x", padx=10, pady=1)
+            icon_label = tk.Label(item, text=icon, width=2, bg=sb["bg"], font=(FONT, 11))
+            icon_label.pack(side="left", padx=(8, 6), pady=7)
+            text_label = tk.Label(item, text=label, bg=sb["bg"], font=(FONT, 10))
+            text_label.pack(side="left")
+            for widget in (item, icon_label, text_label):
+                widget.bind("<Enter>", lambda e, k=key: self._paint_nav(k, hover=True))
+                widget.bind("<Leave>", lambda e, k=key: self._paint_nav(k))
+                widget.bind("<Button-1>", lambda e, k=key: self.show_page(k))
+            self.nav_items[key] = (item, icon_label, text_label)
+
+        hints = tk.Frame(sidebar, bg=sb["bg"])
+        hints.pack(side="bottom", fill="x", padx=20, pady=(0, 18))
+        for row, (keys, action) in enumerate(SHORTCUTS):
+            tk.Label(hints, text=keys, bg=sb["bg"], fg=sb["muted"],
+                     font=(FONT, 9)).grid(row=row, column=0, sticky="w", pady=1)
+            tk.Label(hints, text=action, bg=sb["bg"], fg=sb["muted"],
+                     font=(FONT, 9)).grid(row=row, column=1, sticky="w", padx=(10, 0))
+
+    def _paint_nav(self, key, hover=False):
+        """Colour one sidebar item: active page, hovered, or normal."""
+        sb = SIDEBAR
+        if key == self.current_page:
+            bg, fg, icon_fg = sb["active"], "#ffffff", "#ffffff"
+        elif hover:
+            bg, fg, icon_fg = sb["hover"], "#ffffff", sb["text"]
+        else:
+            bg, fg, icon_fg = sb["bg"], sb["text"], sb["muted"]
+        item, icon_label, text_label = self.nav_items[key]
+        item.configure(bg=bg)
+        icon_label.configure(bg=bg, fg=icon_fg)
+        text_label.configure(bg=bg, fg=fg)
+
+    def show_page(self, key):
+        """Show one page and highlight it in the sidebar."""
+        self.notebook.select(self.tabs[key])
+        self.current_page = key
+        self.page_title_var.set(dict((k, label) for k, _, label in PAGES)[key])
+        for other in self.nav_items:
+            self._paint_nav(other)
+
+    def _build_main_area(self):
+        """Light area right of the sidebar: page title, step bar, pages, status bar."""
+        main = ttk.Frame(self, style="Main.TFrame")
+        main.pack(side="left", fill="both", expand=True)
+        self.main_area = main
+
+        header = ttk.Frame(main, style="Main.TFrame", padding=(20, 16, 18, 10))
+        header.pack(fill="x")
+        self.page_title_var = tk.StringVar()
+        ttk.Label(header, textvariable=self.page_title_var,
+                  style="PageTitle.TLabel").pack(side="left")
+        self._build_step_bar(header)
+
+        bar = ttk.Frame(main, style="Status.TFrame", padding=(20, 5))
         bar.pack(side="bottom", fill="x")
-        tk.Frame(self, height=1, bg=COLORS["border"]).pack(side="bottom", fill="x")
+        tk.Frame(main, height=1, bg=COLORS["border"]).pack(side="bottom", fill="x")
         ttk.Label(bar, textvariable=self.status_var, style="Status.TLabel").pack(side="left")
 
-    def _build_notebook(self):
-        self.notebook = ttk.Notebook(self)
-        self.notebook.pack(fill="both", expand=True, padx=8, pady=(4, 8))
+        self.notebook = ttk.Notebook(main, style="Hidden.TNotebook")
+        self.notebook.pack(fill="both", expand=True, padx=(18, 16), pady=(0, 14))
         self.tabs = {}
-        for key, title in [("dashboard", "Dashboard"),
-                           ("evidence", "Select Evidence"),
-                           ("metadata", "File Metadata"),
-                           ("suspicious", "Suspicious Files"),
-                           ("ransom", "Ransom Notes"),
-                           ("backup", "Backup Comparison"),
-                           ("report", "Investigation Report")]:
+        for key, _, _ in PAGES:
             frame = ttk.Frame(self.notebook, padding=14)
-            self.notebook.add(frame, text=title)
+            self.notebook.add(frame)
             self.tabs[key] = frame
         self._build_dashboard_tab(self.tabs["dashboard"])
         self._build_evidence_tab(self.tabs["evidence"])
@@ -322,6 +403,109 @@ class ForensicApp(tk.Tk):
         self._build_report_tab(self.tabs["report"])
 
     # ------------------------------------------------------------------
+    # Step bar, keyboard shortcuts and toast messages
+    # ------------------------------------------------------------------
+
+    def _build_step_bar(self, parent):
+        """Canvas showing the four investigation steps; drawn by _update_steps()."""
+        self.step_font = tkfont.Font(family=FONT, size=10)
+        self.step_bold = tkfont.Font(family=FONT, size=10, weight="bold")
+        widths = [self.step_bold.measure(name) for name in STEPS]
+        # circle (24) + gap (8) + label, with 44 px connectors between steps
+        width = sum(24 + 8 + w for w in widths) + 44 * (len(STEPS) - 1) + 4
+        self.step_canvas = tk.Canvas(parent, width=width, height=28, bg=COLORS["bg"],
+                                     highlightthickness=0, bd=0)
+        self.step_canvas.pack(side="right")
+
+    def _update_steps(self):
+        """Redraw the step bar from the current state of the investigation."""
+        if self.busy:
+            done, current = 1, 1
+        elif self.report_saved:
+            done, current = 4, None
+        elif self.report_text:
+            done, current = 3, 3
+        elif self.results is not None:
+            done, current = 2, 2
+        elif self.evidence_var.get():
+            done, current = 1, 1
+        else:
+            done, current = 0, 0
+        c = COLORS
+        canvas = self.step_canvas
+        canvas.delete("all")
+        x, cy, r = 2, 14, 11
+        for index, name in enumerate(STEPS):
+            if index < done:
+                canvas.create_oval(x, cy - r, x + 2 * r, cy + r, fill=c["accent"],
+                                   outline=c["accent"])
+                canvas.create_text(x + r, cy, text="\u2713", fill="#ffffff",
+                                   font=(FONT, 10, "bold"))
+                label_colour, font = c["text"], self.step_font
+            elif index == current:
+                canvas.create_oval(x + 1, cy - r + 1, x + 2 * r - 1, cy + r - 1,
+                                   fill=c["surface"], outline=c["accent"], width=2)
+                canvas.create_text(x + r, cy, text=str(index + 1), fill=c["accent"],
+                                   font=(FONT, 9, "bold"))
+                label_colour, font = c["text"], self.step_bold
+            else:
+                canvas.create_oval(x, cy - r, x + 2 * r, cy + r, fill=c["bg"],
+                                   outline=c["scroll_active"])
+                canvas.create_text(x + r, cy, text=str(index + 1), fill=c["muted"],
+                                   font=(FONT, 9))
+                label_colour, font = c["muted"], self.step_font
+            x += 2 * r + 8
+            canvas.create_text(x, cy, text=name, anchor="w", fill=label_colour, font=font)
+            x += self.step_bold.measure(name)
+            if index < len(STEPS) - 1:
+                line_colour = c["accent"] if index + 1 < done else c["scroll"]
+                canvas.create_line(x + 10, cy, x + 34, cy, fill=line_colour, width=2)
+                x += 44
+
+    def _bind_shortcuts(self):
+        """Ctrl+O, Ctrl+R and Ctrl+S; ignored while a task is running."""
+        actions = {"o": self._choose_evidence, "r": self._start_investigation,
+                   "s": self._save_report}
+        for letter, action in actions.items():
+            for key in (letter, letter.upper()):        # also with Caps Lock on
+                self.bind("<Control-{}>".format(key),
+                          lambda e, a=action: self._run_shortcut(a))
+
+    def _run_shortcut(self, action):
+        if not self.busy:
+            action()
+        return "break"
+
+    def show_toast(self, message):
+        """Show a short message bottom-right that disappears after 3 seconds."""
+        self._hide_toast()
+        font = tkfont.Font(family=FONT, size=10)
+        width, height = font.measure(message) + 58, 38
+        toast = tk.Canvas(self.main_area, width=width, height=height,
+                          bg=COLORS["surface"], highlightthickness=0, bd=0)
+        # Rounded rectangle: smooth=True curves each corner point over about
+        # r / 2 pixels; the points between corners keep the edges straight.
+        r, w, h = 14, width - 1, height - 1
+        points = [r, 0, w - r, 0, w, 0, w, r, w, h - r, w, h,
+                  w - r, h, r, h, 0, h, 0, h - r, 0, r, 0, 0]
+        toast.create_polygon(points, smooth=True, fill=SIDEBAR["bg"])
+        toast.create_text(18, height // 2, text="\u2713", anchor="w", fill="#7ccf96",
+                          font=(FONT, 10, "bold"))
+        toast.create_text(40, height // 2, text=message, anchor="w", fill="#ffffff",
+                          font=font)
+        toast.place(in_=self.notebook, relx=1.0, rely=1.0, x=-14, y=-14, anchor="se")
+        self.toast = toast
+        self.toast_job = self.after(3000, self._hide_toast)
+
+    def _hide_toast(self):
+        if self.toast_job is not None:
+            self.after_cancel(self.toast_job)
+            self.toast_job = None
+        if self.toast is not None:
+            self.toast.destroy()
+            self.toast = None
+
+    # ------------------------------------------------------------------
     # A. Dashboard
     # ------------------------------------------------------------------
 
@@ -329,7 +513,8 @@ class ForensicApp(tk.Tk):
         self.card_vars = {}
         cards = ttk.Frame(tab)
         cards.pack(fill="x")
-        title_height = tkfont.Font(font=(FONT, 10)).metrics("linespace") + 2
+        title_height = tkfont.Font(font=(FONT, 9)).metrics("linespace") + 2
+        value_height = tkfont.Font(font=(FONT, 22)).metrics("linespace")
         card_list = [
             ("total", "Total files examined"),
             ("suspicious", "Potentially suspicious files"),
@@ -349,15 +534,22 @@ class ForensicApp(tk.Tk):
                 cards.columnconfigure(2 * column - 1, minsize=8)
             value_var = tk.StringVar(value="0")
             caption_var = tk.StringVar(value="")
-            # Titles get two lines of room so the numbers line up; the small
-            # right margin lets "Not started" fit at the minimum window width.
+            # Titles get two lines of room and values one large line, so the
+            # numbers line up; the status word uses a smaller font so it fits
+            # at the minimum window width.
             card.rowconfigure(0, minsize=2 * title_height)
-            ttk.Label(card, text=title, style="Muted.TLabel",
-                      wraplength=160).grid(row=0, column=0, sticky="nw", padx=(12, 2))
-            value = ttk.Label(card, textvariable=value_var, style="CardValue.TLabel")
+            card.rowconfigure(1, minsize=value_height + 6)
+            title_label = ttk.Label(card, text=title, style="CardCaption.TLabel")
+            title_label.grid(row=0, column=0, sticky="nw", padx=(12, 2))
+            value = ttk.Label(card, textvariable=value_var,
+                              style="CardStatus.TLabel" if key == "status"
+                              else "CardValue.TLabel")
             value.grid(row=1, column=0, sticky="w", padx=(12, 2), pady=(4, 2))
-            ttk.Label(card, textvariable=caption_var, style="CardCaption.TLabel",
-                      wraplength=160).grid(row=2, column=0, sticky="w", padx=(12, 2))
+            caption = ttk.Label(card, textvariable=caption_var, style="CardCaption.TLabel")
+            caption.grid(row=2, column=0, sticky="w", padx=(12, 2))
+            # Wrap title and caption to the card's current width
+            card.bind("<Configure>", lambda e, labels=(title_label, caption): [
+                label.configure(wraplength=max(60, e.width - 18)) for label in labels])
             self.card_vars[key] = (value_var, caption_var, value)
 
         # Classification breakdown
@@ -409,7 +601,7 @@ class ForensicApp(tk.Tk):
                                "{} possible encryption indicator(s)".format(
                                    s["possible_encryption"])),
                 "extensions": (str(s["suspicious_extensions"]),
-                               "Ransomware-associated or unfamiliar"),
+                               "Ransomware-linked or unfamiliar"),
                 "ransom": (str(s["ransom_notes"]),
                            "{} with medium/high confidence".format(
                                s["ransom_notes_strong"])),
@@ -783,7 +975,7 @@ class ForensicApp(tk.Tk):
             return
         if self.results is None:
             messagebox.showinfo("Backup comparison", "Run the investigation of the "
-                                "evidence folder first (Select Evidence tab).", parent=self)
+                                "evidence folder first (Evidence page).", parent=self)
             return
         if not self.backup_var.get():
             self._choose_backup()
@@ -810,10 +1002,13 @@ class ForensicApp(tk.Tk):
         self._fill_backup()
         self._update_dashboard()
         self.report_text = ""
+        self.report_saved = False
+        self._update_steps()
         self._set_text(self.report_view, "Backup results changed. Press 'Generate Report' "
                                          "to create an updated report.")
         self._log("Backup comparison completed.")
         self.status_var.set("Backup comparison completed.")
+        self.show_toast("Backup comparison complete")
 
     # ------------------------------------------------------------------
     # G. Investigation report
@@ -848,6 +1043,8 @@ class ForensicApp(tk.Tk):
             messagebox.showerror("Report", "The report could not be generated:\n{}".format(
                 error), parent=self)
             return False
+        self.report_saved = False
+        self._update_steps()
         self._set_text(self.report_view, self.report_text)
         self._log("Investigation report generated.")
         self.status_var.set("Report generated. Use 'Save Report as .txt' to keep it.")
@@ -869,10 +1066,11 @@ class ForensicApp(tk.Tk):
         except (ValueError, OSError) as error:
             messagebox.showerror("Report not saved", str(error), parent=self)
             return
+        self.report_saved = True
+        self._update_steps()
         self._log("Report saved to {}".format(saved))
         self.status_var.set("Report saved: {}".format(saved))
-        messagebox.showinfo("Report saved", "The report was saved to:\n{}".format(saved),
-                            parent=self)
+        self.show_toast("Report saved: {}".format(os.path.basename(saved)))
 
     # ------------------------------------------------------------------
     # Running the investigation in a background thread
@@ -890,6 +1088,7 @@ class ForensicApp(tk.Tk):
             return
         self.results = None
         self.report_text = ""
+        self.report_saved = False
         for tree in (self.metadata_tree, self.suspicious_tree, self.ransom_tree,
                      self.backup_tree):
             self._clear_table(tree)
@@ -953,6 +1152,7 @@ class ForensicApp(tk.Tk):
             self.configure(cursor="")
         if message:
             self.status_var.set(message)
+        self._update_steps()
 
     def _on_investigation_done(self, results):
         self.results = results
@@ -970,7 +1170,10 @@ class ForensicApp(tk.Tk):
             "Investigation completed: {} files, {} potentially suspicious, {} ransom-note "
             "indicator(s).".format(summary["total_files"], summary["potentially_suspicious"],
                                    summary["ransom_notes"]))
-        self.notebook.select(self.tabs["dashboard"])
+        self._update_steps()
+        self.show_page("dashboard")
+        self.show_toast("Investigation complete: {} files examined".format(
+            summary["total_files"]))
 
 
 def main():
