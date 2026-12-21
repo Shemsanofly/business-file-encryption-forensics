@@ -397,7 +397,7 @@ class ForensicApp(tk.Tk):
     # ------------------------------------------------------------------
 
     def _make_row_menu(self):
-        """One menu shared by the tables; _show_row_menu() sets up its items."""
+        """One menu shared by the tables; _show_row_menu() fills in its items."""
         c = COLORS
         self.row_menu = tk.Menu(self, tearoff=0, bg=c["surface"], fg=c["text"],
                                 activebackground=c["selection"],
@@ -405,16 +405,17 @@ class ForensicApp(tk.Tk):
                                 disabledforeground=c["disabled_text"],
                                 relief="solid", bd=1, activeborderwidth=0,
                                 font=(FONT, 10))
-        for label in ("Copy SHA-256", "Copy full path", "Show details"):
-            self.row_menu.add_command(label=label)
         self.row_menu.bind("<Unmap>", lambda e: [self._hover_row(tree, "")
                                                  for tree in list(self.hovered_rows)])
 
     def _show_row_menu(self, event, tree):
-        """Open the menu for the clicked row, disabling what cannot be done."""
+        """
+        Open the menu for the clicked row, disabling what cannot be done. A
+        backup row has two files behind it, so its items name the one they copy.
+        """
         row = tree.identify_row(event.y)        # "" on empty space or a heading
         record = self.table_rows[tree].get(row)
-        sha256 = path = show = None
+        sha256 = path = show = evidence = None
         if record is not None:
             if tree in (self.metadata_tree, self.suspicious_tree):
                 evidence = record
@@ -431,19 +432,28 @@ class ForensicApp(tk.Tk):
                 show = lambda: self._select_row(tree, row)
             elif evidence is not None:
                 show = lambda: self._show_in_suspicious(evidence)
-        commands = [sha256 and (lambda: self._copy(sha256)),
-                    path and (lambda: self._copy(path)),
-                    show]
-        for index, command in enumerate(commands):
-            self.row_menu.entryconfigure(index, state="normal" if command else "disabled",
-                                         command=command or "")
+        if tree is self.backup_tree:
+            backup_only = record is not None and evidence is None
+            copies = [("evidence SHA-256", evidence and evidence["sha256"]),
+                      ("backup SHA-256", record and record["backup_sha256"]),
+                      ("backup path" if backup_only else "evidence path", path)]
+            items = [("Copy " + what, value, "Copied " + what) for what, value in copies]
+        else:
+            items = [("Copy SHA-256", sha256, "Copied"), ("Copy full path", path, "Copied")]
+        self.row_menu.delete(0, "end")
+        for label, value, message in items:
+            self.row_menu.add_command(
+                label=label, state="normal" if value else "disabled",
+                command=lambda value=value, message=message: self._copy(value, message))
+        self.row_menu.add_command(label="Show details", command=show or "",
+                                  state="normal" if show else "disabled")
         self._hover_row(tree, row)
         self.row_menu.tk_popup(event.x_root, event.y_root)
 
-    def _copy(self, text):
+    def _copy(self, text, message):
         self.clipboard_clear()
         self.clipboard_append(text)
-        self.show_toast("Copied")
+        self.show_toast(message)
 
     def _select_row(self, tree, row):
         """Select a row; the table's own handler then shows its details."""
@@ -831,7 +841,7 @@ class ForensicApp(tk.Tk):
         if key == "status":
             self.show_page("evidence" if self.results is None else "report")
         elif self.results is None:
-            self.show_toast("Run an investigation first.")
+            self._toast_no_results()
         elif key == "total":
             self.show_page("metadata")
         elif key == "suspicious":
@@ -847,6 +857,9 @@ class ForensicApp(tk.Tk):
         width = bar.winfo_width()
         if width <= 1:
             return
+        # No <Leave> fires for a segment that is deleted under the pointer
+        self.hovered_class = None
+        bar.configure(cursor="")
         bar.delete("all")
         total = sum(self.class_counts.values())
         if not total:
@@ -905,7 +918,11 @@ class ForensicApp(tk.Tk):
 
     def _click_empty_bar(self, _event=None):
         if self.results is None:
-            self.show_toast("Run an investigation first.")
+            self._toast_no_results()
+
+    def _toast_no_results(self):
+        self.show_toast("Investigation in progress." if self.busy
+                        else "Run an investigation first.")
 
     # ------------------------------------------------------------------
     # B. Select evidence
@@ -1084,20 +1101,29 @@ class ForensicApp(tk.Tk):
         panes.add(lower, weight=2)
 
     def _fill_suspicious(self):
+        selection = self.suspicious_tree.selection()
+        selected = (self.table_rows[self.suspicious_tree][selection[0]]
+                    if selection else None)
         self._clear_table(self.suspicious_tree)
-        if self.results is None:
-            return
-        wanted = self.class_filter.get()
-        for record in self.results["files"]:
-            if not (self._matches_filter(record, wanted)
-                    and self._matches_search(record, self.suspicious_search_var)):
-                continue
-            main = record["indicators"][0] if record["indicators"] else "No indicators found"
-            entropy = "{:.2f}".format(record["entropy"]) if record["entropy"] is not None else "-"
-            self._add_row(self.suspicious_tree, record, (
-                record["relative_path"], record["extension"] or "(none)", entropy,
-                record["classification"], main), self.dots.get(record["classification"], ""))
-        self._resort(self.suspicious_tree)
+        if self.results is not None:
+            wanted = self.class_filter.get()
+            for record in self.results["files"]:
+                if not (self._matches_filter(record, wanted)
+                        and self._matches_search(record, self.suspicious_search_var)):
+                    continue
+                main = record["indicators"][0] if record["indicators"] else "No indicators found"
+                entropy = "{:.2f}".format(record["entropy"]) if record["entropy"] is not None else "-"
+                self._add_row(self.suspicious_tree, record, (
+                    record["relative_path"], record["extension"] or "(none)", entropy,
+                    record["classification"], main), self.dots.get(record["classification"], ""))
+            self._resort(self.suspicious_tree)
+        # The details pane must never describe a file that is no longer selected
+        for row, record in self.table_rows[self.suspicious_tree].items():
+            if record is selected:
+                self._select_row(self.suspicious_tree, row)
+                return
+        if self.results is not None or selected is not None:
+            self._set_text(self.details_text, "Select a file in the table above.")
 
     @staticmethod
     def _matches_filter(record, wanted):
@@ -1484,7 +1510,6 @@ class ForensicApp(tk.Tk):
         self._fill_metadata()
         self._fill_suspicious()
         self._fill_observations()
-        self._set_text(self.details_text, "Select a file in the table above.")
         self._fill_ransom_notes()
         self._fill_backup()
         self._update_dashboard()
