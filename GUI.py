@@ -32,6 +32,7 @@ COLORS = {
     "accent": "#2f6fa3",
     "selection": "#dbe8f4",
     "hover": "#edf1f5",
+    "row_hover": "#eef3f8",   # table row under the mouse pointer
     "accent_hover": "#285f8c",
     "disabled_bg": "#eef0f3",
     "disabled_text": "#a3acb6",
@@ -128,9 +129,13 @@ class ForensicApp(tk.Tk):
         self.current_page = None
         self.toast = None
         self.toast_job = None
+        self.table_rows = {}      # table -> {row id: the record shown in that row}
+        self.hovered_rows = {}    # table -> row id highlighted under the pointer
+        self.sorted_by = {}       # table -> (column, reverse) chosen by the user
 
         self._configure_style()
         self._make_dot_images()
+        self._make_row_menu()
         self._build_sidebar()
         self._build_main_area()
         self._update_dashboard()
@@ -276,7 +281,8 @@ class ForensicApp(tk.Tk):
         Create a Treeview table with scrollbars.
         columns = list of (id, heading, width, anchor, stretch)
         dots=True adds a narrow first column for the coloured status dot.
-        Clicking a heading sorts the table by that column.
+        Clicking a heading sorts the table by that column. The row under the
+        mouse pointer is highlighted and right-clicking it opens the row menu.
         """
         frame = ttk.Frame(parent)
         tree = ttk.Treeview(frame, columns=[c[0] for c in columns],
@@ -297,7 +303,33 @@ class ForensicApp(tk.Tk):
         x_scroll.grid(row=1, column=0, sticky="ew")
         frame.rowconfigure(0, weight=1)
         frame.columnconfigure(0, weight=1)
+        self.table_rows[tree] = {}
+        tree.bind("<Button-3>", lambda e: self._show_row_menu(e, tree))
+        tree.tag_configure("hover", background=COLORS["row_hover"])
+        tree.bind("<Motion>", lambda e: self._hover_row(tree, tree.identify_row(e.y)))
+        # Leaving and scrolling both change what is under the pointer. While the
+        # right-click menu is open the highlight stays, to mark the row it is for.
+        for sequence in ("<Leave>", "<MouseWheel>", "<Button-4>", "<Button-5>"):
+            tree.bind(sequence, lambda e: self.row_menu.winfo_ismapped()
+                      or self._hover_row(tree, ""))
+        # A selected row keeps the selection colour, not the hover colour
+        tree.bind("<<TreeviewSelect>>",
+                  lambda e: self._hover_row(tree, self.hovered_rows.get(tree)))
         return frame, tree
+
+    def _hover_row(self, tree, row):
+        """Highlight one row (or none) of a table as being under the pointer."""
+        old = self.hovered_rows.pop(tree, None)
+        if old and tree.exists(old):
+            tree.item(old, tags=())
+        if row and row not in tree.selection():
+            tree.item(row, tags=("hover",))
+            self.hovered_rows[tree] = row
+
+    def _add_row(self, tree, record, values, image=""):
+        """Add a table row and remember which record it shows."""
+        row = tree.insert("", "end", values=values, image=image)
+        self.table_rows[tree][row] = record
 
     def _sort_table(self, tree, column, reverse):
         """Sort a table by a column (numbers numerically, text alphabetically)."""
@@ -313,10 +345,120 @@ class ForensicApp(tk.Tk):
         for position, (_, item) in enumerate(rows):
             tree.move(item, "", position)
         tree.heading(column, command=lambda: self._sort_table(tree, column, not reverse))
+        self.sorted_by[tree] = (column, reverse)
+
+    def _resort(self, tree):
+        """Put a refilled table back into the order the user chose."""
+        if tree in self.sorted_by:
+            self._sort_table(tree, *self.sorted_by[tree])
+
+    def _clear_table(self, tree):
+        tree.delete(*tree.get_children(""))
+        self.table_rows[tree] = {}
+        self.hovered_rows.pop(tree, None)
+
+    def _make_search(self, parent, on_change):
+        """
+        Search box with a grey placeholder. Returns its StringVar; on_change()
+        is called on every change. The placeholder is a label lying over the
+        empty entry, so it is never part of the search text.
+        """
+        var = tk.StringVar()
+        entry = ttk.Entry(parent, textvariable=var, width=22)
+        entry.pack(side="right")
+        hint = tk.Label(entry, text="Search files\u2026", bg=COLORS["surface"],
+                        fg=COLORS["muted"], font=(FONT, 10), bd=0, padx=0, pady=0,
+                        cursor="xterm")
+
+        def show_hint(focused):
+            if focused or var.get():
+                hint.place_forget()
+            else:
+                hint.place(x=7, rely=0.5, anchor="w")
+
+        def changed(*_):
+            show_hint(entry.instate(["focus"]))
+            on_change()
+
+        hint.bind("<Button-1>", lambda e: entry.focus_set())
+        entry.bind("<FocusIn>", lambda e: show_hint(True))
+        entry.bind("<FocusOut>", lambda e: show_hint(False))
+        var.trace_add("write", changed)
+        show_hint(False)
+        return var
 
     @staticmethod
-    def _clear_table(tree):
-        tree.delete(*tree.get_children(""))
+    def _matches_search(record, search_var):
+        """Case-insensitive search on the relative path; empty matches all."""
+        return search_var.get().casefold() in record["relative_path"].casefold()
+
+    # ------------------------------------------------------------------
+    # Right-click menu of the tables
+    # ------------------------------------------------------------------
+
+    def _make_row_menu(self):
+        """One menu shared by the tables; _show_row_menu() sets up its items."""
+        c = COLORS
+        self.row_menu = tk.Menu(self, tearoff=0, bg=c["surface"], fg=c["text"],
+                                activebackground=c["selection"],
+                                activeforeground=c["text"],
+                                disabledforeground=c["disabled_text"],
+                                relief="solid", bd=1, activeborderwidth=0,
+                                font=(FONT, 10))
+        for label in ("Copy SHA-256", "Copy full path", "Show details"):
+            self.row_menu.add_command(label=label)
+        self.row_menu.bind("<Unmap>", lambda e: [self._hover_row(tree, "")
+                                                 for tree in list(self.hovered_rows)])
+
+    def _show_row_menu(self, event, tree):
+        """Open the menu for the clicked row, disabling what cannot be done."""
+        row = tree.identify_row(event.y)        # "" on empty space or a heading
+        record = self.table_rows[tree].get(row)
+        sha256 = path = show = None
+        if record is not None:
+            if tree in (self.metadata_tree, self.suspicious_tree):
+                evidence = record
+            else:           # a ransom note or a backup row: find its evidence file
+                evidence = next((f for f in self.results["files"]
+                                 if f["relative_path"] == record["relative_path"]), None)
+            if evidence is not None:
+                sha256, path = evidence["sha256"], evidence["path"]
+            else:           # a backup row for a file that is only in the backup
+                sha256 = record["backup_sha256"]
+                path = os.path.join(self.results["backup"]["backup_folder"],
+                                    record["relative_path"])
+            if tree in (self.suspicious_tree, self.ransom_tree):
+                show = lambda: self._select_row(tree, row)
+            elif evidence is not None:
+                show = lambda: self._show_in_suspicious(evidence)
+        commands = [sha256 and (lambda: self._copy(sha256)),
+                    path and (lambda: self._copy(path)),
+                    show]
+        for index, command in enumerate(commands):
+            self.row_menu.entryconfigure(index, state="normal" if command else "disabled",
+                                         command=command or "")
+        self._hover_row(tree, row)
+        self.row_menu.tk_popup(event.x_root, event.y_root)
+
+    def _copy(self, text):
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.show_toast("Copied")
+
+    def _select_row(self, tree, row):
+        """Select a row; the table's own handler then shows its details."""
+        if tree.exists(row):
+            tree.selection_set(row)
+            tree.focus(row)
+            tree.see(row)
+
+    def _show_in_suspicious(self, record):
+        """Show one evidence file, selected, on the Suspicious page."""
+        self.open_suspicious(ALL_FILES)
+        self.update_idletasks()         # lay the table out before scrolling to it
+        for row, shown in self.table_rows[self.suspicious_tree].items():
+            if shown is record:
+                self._select_row(self.suspicious_tree, row)
 
     def _note(self, parent, text):
         """Small muted explanatory text."""
@@ -848,7 +990,10 @@ class ForensicApp(tk.Tk):
 
     def _build_metadata_tab(self, tab):
         self.metadata_count_var = tk.StringVar(value="No files examined yet.")
-        ttk.Label(tab, text="File metadata analysis", style="Section.TLabel").pack(anchor="w")
+        top = ttk.Frame(tab)
+        top.pack(fill="x")
+        ttk.Label(top, text="File metadata analysis", style="Section.TLabel").pack(side="left")
+        self.metadata_search_var = self._make_search(top, self._fill_metadata)
         self._note(tab, "'Created' may show when the evidence was copied. Click a heading to sort.").pack(anchor="w", pady=(2, 8))
         frame, self.metadata_tree = self._make_table(tab, [
             ("name", "File name", 230, "w", False),
@@ -867,8 +1012,13 @@ class ForensicApp(tk.Tk):
 
     def _fill_metadata(self):
         self._clear_table(self.metadata_tree)
+        if self.results is None:
+            self.metadata_count_var.set("No files examined yet.")
+            return
         for record in self.results["files"]:
-            self.metadata_tree.insert("", "end", values=(
+            if not self._matches_search(record, self.metadata_search_var):
+                continue
+            self._add_row(self.metadata_tree, record, (
                 record["name"],
                 record["extension"] or "(none)",
                 "{:,}".format(record["size"]) if record["size"] is not None else "?",
@@ -879,8 +1029,12 @@ class ForensicApp(tk.Tk):
                 record["changed"],
                 record["sha256"] or "Not available",
             ))
+        self._resort(self.metadata_tree)
+        count = str(len(self.results["files"]))
+        if self.metadata_search_var.get():
+            count = "{} of {}".format(len(self.table_rows[self.metadata_tree]), count)
         self.metadata_count_var.set("{} files listed from {}".format(
-            len(self.results["files"]), self.results["evidence_folder"]))
+            count, self.results["evidence_folder"]))
 
     # ------------------------------------------------------------------
     # D. Suspicious file detection
@@ -898,7 +1052,8 @@ class ForensicApp(tk.Tk):
         self.class_filter.set(ALL_FILES)
         self.class_filter.bind("<<ComboboxSelected>>", lambda e: self._fill_suspicious())
         self.class_filter.pack(side="right")
-        ttk.Label(top, text="Show:").pack(side="right", padx=(0, 6))
+        ttk.Label(top, text="Show:").pack(side="right", padx=(16, 6))
+        self.suspicious_search_var = self._make_search(top, self._fill_suspicious)
         self._note(tab, "A suspicious extension alone is not proof of encryption.").pack(
             anchor="w", pady=(2, 8))
 
@@ -911,7 +1066,7 @@ class ForensicApp(tk.Tk):
             ("class", "Classification", 245, "w", False),
             ("indicator", "Main indicator", 520, "w", True),
         ], dots=True)
-        self.suspicious_tree.bind("<<TreeviewSelect>>", self._show_file_details)
+        self.suspicious_tree.bind("<<TreeviewSelect>>", self._show_file_details, add="+")
         panes.add(frame, weight=3)
 
         lower = ttk.Frame(panes)
@@ -933,14 +1088,16 @@ class ForensicApp(tk.Tk):
         if self.results is None:
             return
         wanted = self.class_filter.get()
-        for index, record in enumerate(self.results["files"]):
-            if not self._matches_filter(record, wanted):
+        for record in self.results["files"]:
+            if not (self._matches_filter(record, wanted)
+                    and self._matches_search(record, self.suspicious_search_var)):
                 continue
             main = record["indicators"][0] if record["indicators"] else "No indicators found"
             entropy = "{:.2f}".format(record["entropy"]) if record["entropy"] is not None else "-"
-            self.suspicious_tree.insert("", "end", iid=str(index), values=(
+            self._add_row(self.suspicious_tree, record, (
                 record["relative_path"], record["extension"] or "(none)", entropy,
-                record["classification"], main), image=self.dots.get(record["classification"], ""))
+                record["classification"], main), self.dots.get(record["classification"], ""))
+        self._resort(self.suspicious_tree)
 
     @staticmethod
     def _matches_filter(record, wanted):
@@ -958,18 +1115,16 @@ class ForensicApp(tk.Tk):
     def open_suspicious(self, filter_value):
         """Show the Suspicious page with the given filter applied."""
         # A leftover search would hide rows that the dashboard just counted
-        search = getattr(self, "suspicious_search_var", None)
-        if search is not None:
-            search.set("")
+        self.suspicious_search_var.set("")
         self.class_filter.set(filter_value)
         self._fill_suspicious()
         self.show_page("suspicious")
 
     def _show_file_details(self, _event=None):
         selection = self.suspicious_tree.selection()
-        if not selection or self.results is None:
+        if not selection:
             return
-        record = self.results["files"][int(selection[0])]
+        record = self.table_rows[self.suspicious_tree][selection[0]]
         lines = [
             "File:            {}".format(record["relative_path"]),
             "Classification:  {}".format(record["classification"]),
@@ -1021,7 +1176,7 @@ class ForensicApp(tk.Tk):
             ("confidence", "Confidence", 115, "w", False),
             ("reason", "Why the file was flagged", 480, "w", True),
         ], dots=True)
-        self.ransom_tree.bind("<<TreeviewSelect>>", self._show_ransom_preview)
+        self.ransom_tree.bind("<<TreeviewSelect>>", self._show_ransom_preview, add="+")
         panes.add(frame, weight=2)
         lower = ttk.Frame(panes)
         ttk.Label(lower, text="Safe text preview (read-only, defanged)").pack(
@@ -1033,10 +1188,11 @@ class ForensicApp(tk.Tk):
     def _fill_ransom_notes(self):
         self._clear_table(self.ransom_tree)
         notes = self.results["ransom_notes"]
-        for index, note in enumerate(notes):
-            self.ransom_tree.insert("", "end", iid=str(index), values=(
+        for note in notes:
+            self._add_row(self.ransom_tree, note, (
                 note["name"], note["location"], note["confidence"],
-                "; ".join(note["reasons"])), image=self.dots.get(note["confidence"], ""))
+                "; ".join(note["reasons"])), self.dots.get(note["confidence"], ""))
+        self._resort(self.ransom_tree)
         if notes:
             self._set_text(self.ransom_preview, "Select a file above to see why it was "
                                                 "flagged and a safe preview of its text.")
@@ -1045,9 +1201,9 @@ class ForensicApp(tk.Tk):
 
     def _show_ransom_preview(self, _event=None):
         selection = self.ransom_tree.selection()
-        if not selection or self.results is None:
+        if not selection:
             return
-        note = self.results["ransom_notes"][int(selection[0])]
+        note = self.table_rows[self.ransom_tree][selection[0]]
         lines = ["File:        {}".format(note["relative_path"]),
                  "Location:    {}".format(note["location"]),
                  "Confidence:  {}".format(note["confidence"]),
@@ -1070,7 +1226,8 @@ class ForensicApp(tk.Tk):
         self.status_filter.set(ALL_STATUSES)
         self.status_filter.bind("<<ComboboxSelected>>", lambda e: self._fill_backup())
         self.status_filter.pack(side="right")
-        ttk.Label(top, text="Show:").pack(side="right", padx=(0, 6))
+        ttk.Label(top, text="Show:").pack(side="right", padx=(16, 6))
+        self.backup_search_var = self._make_search(top, self._fill_backup)
         self._note(tab, "Files are matched by relative path and compared by size and SHA-256 "
                         "hash.").pack(anchor="w", pady=(2, 8))
 
@@ -1124,12 +1281,14 @@ class ForensicApp(tk.Tk):
             return "{:,}".format(value) if value is not None else "-"
 
         for row in backup["rows"]:
-            if wanted != ALL_STATUSES and row["status"] != wanted:
+            if (wanted != ALL_STATUSES and row["status"] != wanted
+                    or not self._matches_search(row, self.backup_search_var)):
                 continue
-            self.backup_tree.insert("", "end", values=(
+            self._add_row(self.backup_tree, row, (
                 row["relative_path"], row["status"], size(row["evidence_size"]),
                 size(row["backup_size"]), short(row["evidence_sha256"]),
-                short(row["backup_sha256"]), row["notes"]), image=self.dots.get(row["status"], ""))
+                short(row["backup_sha256"]), row["notes"]), self.dots.get(row["status"], ""))
+        self._resort(self.backup_tree)
 
     def _start_backup_comparison(self):
         if self.busy:
@@ -1250,9 +1409,14 @@ class ForensicApp(tk.Tk):
         self.results = None
         self.report_text = ""
         self.report_saved = False
-        for tree in (self.metadata_tree, self.suspicious_tree, self.ransom_tree,
-                     self.backup_tree):
-            self._clear_table(tree)
+        # A new run starts unfiltered. Clearing a search box also refills its
+        # table, which empties it while there are no results.
+        self.class_filter.set(ALL_FILES)
+        self.status_filter.set(ALL_STATUSES)
+        for search_var in (self.metadata_search_var, self.suspicious_search_var,
+                           self.backup_search_var):
+            search_var.set("")
+        self._clear_table(self.ransom_tree)
         self._set_busy(True, "Investigation in progress (read-only)...")
         self._update_dashboard()
         self._run_in_background(
