@@ -1,7 +1,5 @@
 # Business File Encryption Forensic Investigator
 
-**Scenario 19: A business computer contains encrypted files.**
-
 An organisation discovers that an employee's important files have become
 inaccessible and appear encrypted. This desktop application helps an
 investigator examine the affected files in **read-only** mode. It inspects
@@ -23,7 +21,7 @@ the files against a backup and writes an investigation report.
    creates harmless sample files,                 |  calls
    random-byte ".locked" stand-ins,               v
    a fake ransom note and a backup     ---->   logic.py (all investigation logic)
-   -> scenario19_evidence.tar.gz      shared     - metadata (lstat, birth time)
+   -> lab_evidence.tar.gz      shared     - metadata (lstat, birth time)
                                       folder     - SHA-256 hashing
                                                  - detection rules + classification
                                                  - ransom-note search (defanged preview)
@@ -114,7 +112,7 @@ no malware and encrypts nothing.
 2. Run the script:
 
    ```bash
-   bash lab/kali_simulate_evidence.sh ~/scenario19_lab
+   bash lab/kali_simulate_evidence.sh ~/forensic_lab
    ```
 
 The script refuses to run if the lab directory already exists, and it writes
@@ -133,7 +131,7 @@ only inside that new directory. It creates:
 | `evidence/README.txt`, `invoice_1002.txt`, `leave_policy.md`, `project_plan.txt` | Unchanged files |
 | Timestamps | Affected files are "modified" 3 seconds apart on 2026-12-18 02:13 (burst) |
 | `manifest.sha256` | SHA-256 of every evidence/backup file at creation time |
-| `scenario19_evidence.tar.gz` (+ `.sha256`) | Package to transfer to Ubuntu |
+| `lab_evidence.tar.gz` (+ `.sha256`) | Package to transfer to Ubuntu |
 
 ## 5. Transferring the evidence to the Ubuntu VM (Step 7)
 
@@ -141,7 +139,7 @@ The VMs do not need to talk to each other over a network. Use any of these:
 
 * **VirtualBox shared folder** (simplest). In VirtualBox: *Settings → Shared
   Folders → Add*, choose a host folder, and tick *Auto-mount*. Do this for
-  both VMs. Copy the two `scenario19_evidence.tar.gz*` files into it on Kali.
+  both VMs. Copy the two `lab_evidence.tar.gz*` files into it on Kali.
   On Ubuntu, add yourself to the group with
   `sudo usermod -aG vboxsf $USER`, then log out and back in.
 * **VMware shared folder**: *VM Settings → Options → Shared Folders*. It
@@ -153,19 +151,19 @@ On Ubuntu, verify the package, then extract it to a working folder.
 Always work on this copy, never on the shared folder itself:
 
 ```bash
-mkdir -p ~/cases/scenario19 && cd ~/cases/scenario19
+mkdir -p ~/cases/encrypted_files && cd ~/cases/encrypted_files
 ```
 
 ```bash
-cp /media/sf_shared/scenario19_evidence.tar.gz* .
+cp /media/sf_shared/lab_evidence.tar.gz* .
 ```
 
 ```bash
-sha256sum -c scenario19_evidence.tar.gz.sha256
+sha256sum -c lab_evidence.tar.gz.sha256
 ```
 
 ```bash
-tar -xzf scenario19_evidence.tar.gz
+tar -xzf lab_evidence.tar.gz
 ```
 
 ```bash
@@ -180,7 +178,7 @@ report states this limitation.
 Optional, for extra protection: make the copy read-only before examining it.
 
 ```bash
-chmod -R a-w ~/cases/scenario19/evidence ~/cases/scenario19/backup
+chmod -R a-w ~/cases/encrypted_files/evidence ~/cases/encrypted_files/backup
 ```
 
 ---
@@ -190,9 +188,9 @@ chmod -R a-w ~/cases/scenario19/evidence ~/cases/scenario19/backup
 1. **Start** the application with `python3 GUI.py`. The *Dashboard* shows
    *Not started*.
 2. **Select Evidence** tab
-   * *1. Evidence folder*: **Browse…** and choose `~/cases/scenario19/evidence`.
+   * *1. Evidence folder*: **Browse…** and choose `~/cases/encrypted_files/evidence`.
      The path appears under *Selected evidence path*.
-   * *2. Backup folder*: **Browse…** and choose `~/cases/scenario19/backup`.
+   * *2. Backup folder*: **Browse…** and choose `~/cases/encrypted_files/backup`.
    * Press **Start Investigation**. The progress bar and the *Activity log*
      show each step. When it finishes, the application switches to the Dashboard.
 3. **Dashboard**: 14 files examined, 9 potentially suspicious, 5 with suspicious
@@ -221,12 +219,12 @@ chmod -R a-w ~/cases/scenario19/evidence ~/cases/scenario19/backup
    probable original in the backup. Nothing is restored. You can also choose
    another backup here and press **Compare with Backup**.
 8. **Investigation Report**: press **Generate Report** to preview it, then
-   **Save Report as .txt** and choose e.g. `~/cases/scenario19/report.txt`.
+   **Save Report as .txt** and choose e.g. `~/cases/encrypted_files/report.txt`.
    Saving inside the evidence or backup folder is refused.
 9. *(Optional)* Prove nothing changed:
 
    ```bash
-   cd ~/cases/scenario19 && sha256sum -c manifest.sha256
+   cd ~/cases/encrypted_files && sha256sum -c manifest.sha256
    ```
 
 The report contains the investigation date and time, the evidence location, the
@@ -242,7 +240,7 @@ further investigation – cannot be read normally*.
 
 ---
 
-## 7. How each feature meets Scenario 19 (Step 9)
+## 7. How each feature meets the requirements (Step 9)
 
 | Requirement | How it is met |
 |---|---|

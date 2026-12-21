@@ -2,8 +2,6 @@
 logic.py - Investigation logic for the
            BUSINESS FILE ENCRYPTION FORENSIC INVESTIGATOR
 
-Scenario 19: A business computer contains encrypted files.
-
 This module contains ALL investigation functionality and NO user-interface
 code. GUI.py calls the public functions below:
 
@@ -83,6 +81,13 @@ IDENTIFICATION_VS_DECRYPTION = (
     "mean the investigator is able to decrypt the data. Legitimate software "
     "(for example GnuPG, VeraCrypt or password managers) also produces "
     "encrypted files, so every finding must be interpreted with care."
+)
+
+IDENTIFICATION_VS_DECRYPTION_SHORT = (
+    "This tool identifies possible encryption. It does not decrypt files. "
+    "Identifying encryption means finding indicators that a file may be "
+    "encrypted; decrypting means restoring readable data with the correct key "
+    "and algorithm. Finding encryption does not mean the data can be decrypted."
 )
 
 # ---------------------------------------------------------------------------
@@ -1058,7 +1063,7 @@ def generate_report(results):
     lines = [
         LINE,
         "  {}".format(APP_TITLE),
-        "  INVESTIGATION REPORT - Scenario 19: Business computer with encrypted files",
+        "  INVESTIGATION REPORT",
         LINE,
         "Report generated     : {} ({})".format(now_text(), time.strftime("%Z")),
         "Investigation start  : {}".format(results["started"]),

@@ -2,8 +2,6 @@
 GUI.py - Tkinter user interface for the
          BUSINESS FILE ENCRYPTION FORENSIC INVESTIGATOR
 
-Scenario 19: A business computer contains encrypted files.
-
 This file contains ONLY the graphical user interface. All investigation work
 (metadata, detection rules, ransom notes, backup comparison, hashing and the
 report) is done by logic.py.
@@ -17,44 +15,47 @@ import threading
 import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+from tkinter import font as tkfont
 
 import logic
 
 # ---------------------------------------------------------------------------
-# Appearance (dark, neutral "security workstation" theme)
+# Appearance (light, calm theme)
 # ---------------------------------------------------------------------------
 
 COLORS = {
-    "bg": "#111820",          # window background
-    "panel": "#18222d",       # header / status bar
-    "card": "#1f2b38",        # dashboard cards, headings
-    "field": "#0c1218",       # tables and text areas
-    "border": "#2c3b4b",
-    "hover": "#2a3a4c",
-    "select": "#1f4e6e",
-    "text": "#dce3ea",
-    "muted": "#8b99a8",
-    "accent": "#4fb3d9",
-    "accent_dark": "#2f88ab",
+    "bg": "#f5f6f8",          # window background, tab strip, status bar
+    "surface": "#ffffff",     # header, tab pages, cards, tables, text areas
+    "border": "#dfe3e8",
+    "text": "#1f2933",
+    "muted": "#6b7785",
+    "accent": "#2f6fa3",
+    "selection": "#dbe8f4",
+    "hover": "#edf1f5",
+    "accent_hover": "#285f8c",
+    "disabled_bg": "#eef0f3",
+    "disabled_text": "#a3acb6",
+    "scroll": "#d3d9df",
+    "scroll_active": "#b9c1ca",
 }
 
-# Text colour for each classification in the tables
+# Colour of the small dot shown in front of each table row
 CLASS_COLORS = {
-    logic.NORMAL: "#7fcf95",
-    logic.SUSPICIOUS: "#e8c25a",
-    logic.POSSIBLE_ENCRYPTION: "#ef7b72",
-    logic.FURTHER_INVESTIGATION: "#a99cf0",
+    logic.NORMAL: "#3f9d5b",
+    logic.SUSPICIOUS: "#d39b1f",
+    logic.POSSIBLE_ENCRYPTION: "#c94a3f",
+    logic.FURTHER_INVESTIGATION: "#7a68c9",
 }
 
-CONFIDENCE_COLORS = {"High": "#ef7b72", "Medium": "#e8c25a", "Low": "#8b99a8"}
+CONFIDENCE_COLORS = {"High": "#c94a3f", "Medium": "#d39b1f", "Low": "#9aa5b1"}
 
 STATUS_COLORS = {
-    logic.STATUS_UNCHANGED: "#7fcf95",
-    logic.STATUS_SIZE_DIFFERS: "#ef7b72",
-    logic.STATUS_HASH_DIFFERS: "#ef7b72",
-    logic.STATUS_MISSING_FROM_BACKUP: "#e8c25a",
-    logic.STATUS_MISSING_FROM_EVIDENCE: "#e8c25a",
-    logic.STATUS_NOT_COMPARED: "#a99cf0",
+    logic.STATUS_UNCHANGED: "#3f9d5b",
+    logic.STATUS_SIZE_DIFFERS: "#c94a3f",
+    logic.STATUS_HASH_DIFFERS: "#c94a3f",
+    logic.STATUS_MISSING_FROM_BACKUP: "#d39b1f",
+    logic.STATUS_MISSING_FROM_EVIDENCE: "#d39b1f",
+    logic.STATUS_NOT_COMPARED: "#7a68c9",
 }
 
 FONT = "DejaVu Sans"
@@ -86,6 +87,7 @@ class ForensicApp(tk.Tk):
         self.action_buttons = []
 
         self._configure_style()
+        self._make_dot_images()
         self._build_header()
         self._build_status_bar()
         self._build_notebook()
@@ -100,85 +102,101 @@ class ForensicApp(tk.Tk):
         c = COLORS
         style = ttk.Style(self)
         style.theme_use("clam")
-        style.configure(".", background=c["bg"], foreground=c["text"],
-                        fieldbackground=c["field"], bordercolor=c["border"],
-                        lightcolor=c["bg"], darkcolor=c["bg"], troughcolor=c["field"],
-                        selectbackground=c["select"], selectforeground="#ffffff",
+        style.configure(".", background=c["surface"], foreground=c["text"],
+                        fieldbackground=c["surface"], bordercolor=c["border"],
+                        lightcolor=c["surface"], darkcolor=c["surface"],
+                        troughcolor=c["bg"], focuscolor=c["accent"],
+                        selectbackground=c["selection"], selectforeground=c["text"],
                         insertcolor=c["text"], font=(FONT, 10))
-        style.configure("TFrame", background=c["bg"])
-        style.configure("Panel.TFrame", background=c["panel"])
-        style.configure("Card.TFrame", background=c["card"])
-        style.configure("TLabel", background=c["bg"], foreground=c["text"])
+        style.configure("Header.TFrame", background=c["surface"])
+        style.configure("Header.TLabel", font=(FONT, 15))
+        style.configure("Status.TFrame", background=c["bg"])
+        style.configure("Status.TLabel", background=c["bg"])
         style.configure("Muted.TLabel", foreground=c["muted"])
-        style.configure("Panel.TLabel", background=c["panel"], foreground=c["text"])
-        style.configure("PanelMuted.TLabel", background=c["panel"], foreground=c["muted"])
-        style.configure("Title.TLabel", background=c["panel"], foreground=c["text"],
-                        font=(FONT, 16, "bold"))
-        style.configure("Section.TLabel", font=(FONT, 11, "bold"), foreground=c["accent"])
-        style.configure("CardTitle.TLabel", background=c["card"], foreground=c["muted"],
-                        font=(FONT, 10))
-        style.configure("CardValue.TLabel", background=c["card"], foreground=c["text"],
-                        font=(FONT, 24, "bold"))
-        style.configure("CardCaption.TLabel", background=c["card"], foreground=c["muted"],
-                        font=(FONT, 9))
-        style.configure("Card.TLabel", background=c["card"], foreground=c["text"])
+        style.configure("Section.TLabel", font=(FONT, 11, "bold"))
+        style.configure("CardValue.TLabel", font=(FONT, 22))
+        style.configure("CardCaption.TLabel", foreground=c["muted"], font=(FONT, 9))
 
-        style.configure("TNotebook", background=c["bg"], borderwidth=0,
-                        tabmargins=(10, 8, 10, 0))
-        style.configure("TNotebook.Tab", background=c["panel"], foreground=c["muted"],
-                        padding=(14, 7), borderwidth=0, font=(FONT, 10))
+        style.configure("TNotebook", background=c["bg"], borderwidth=1,
+                        tabmargins=(8, 8, 8, 0))
+        style.configure("TNotebook.Tab", background=c["bg"], foreground=c["muted"],
+                        lightcolor=c["bg"], padding=(14, 6))
         style.map("TNotebook.Tab",
-                  background=[("selected", c["card"]), ("active", c["hover"])],
-                  foreground=[("selected", c["accent"]), ("active", c["text"])])
+                  background=[("selected", c["surface"]), ("active", c["hover"])],
+                  lightcolor=[("selected", c["surface"]), ("active", c["hover"])],
+                  foreground=[("selected", c["text"]), ("active", c["text"])])
 
-        style.configure("TButton", background=c["card"], foreground=c["text"],
-                        padding=(12, 6), borderwidth=1, focusthickness=0)
+        style.configure("TButton", padding=(12, 5), focusthickness=0)
         style.map("TButton",
-                  background=[("disabled", c["panel"]), ("active", c["hover"])],
-                  foreground=[("disabled", c["muted"])])
-        style.configure("Accent.TButton", background=c["accent_dark"], foreground="#ffffff",
-                        font=(FONT, 10, "bold"), padding=(16, 7))
+                  background=[("disabled", c["disabled_bg"]), ("pressed", c["selection"]),
+                              ("active", c["hover"])],
+                  lightcolor=[("disabled", c["disabled_bg"]), ("pressed", c["selection"]),
+                              ("active", c["hover"])],
+                  darkcolor=[("disabled", c["disabled_bg"]), ("pressed", c["selection"]),
+                             ("active", c["hover"])],
+                  foreground=[("disabled", c["disabled_text"])])
+        style.configure("Accent.TButton", background=c["accent"], foreground="#ffffff",
+                        bordercolor=c["accent"], lightcolor=c["accent"],
+                        darkcolor=c["accent"], padding=(16, 5))
         style.map("Accent.TButton",
-                  background=[("disabled", c["panel"]), ("active", c["accent"])],
-                  foreground=[("disabled", c["muted"])])
+                  background=[("disabled", c["disabled_bg"]),
+                              ("active", c["accent_hover"])],
+                  lightcolor=[("disabled", c["disabled_bg"]),
+                              ("active", c["accent_hover"])],
+                  darkcolor=[("disabled", c["disabled_bg"]),
+                             ("active", c["accent_hover"])],
+                  bordercolor=[("disabled", c["border"])],
+                  foreground=[("disabled", c["disabled_text"])])
 
-        style.configure("TEntry", fieldbackground=c["field"], foreground=c["text"],
-                        padding=5)
-        style.map("TEntry", fieldbackground=[("readonly", c["field"])],
-                  foreground=[("readonly", c["text"])])
-        style.configure("TCombobox", fieldbackground=c["field"], background=c["card"],
-                        foreground=c["text"], arrowcolor=c["text"])
-        style.map("TCombobox", fieldbackground=[("readonly", c["field"])],
-                  foreground=[("readonly", c["text"])],
-                  selectbackground=[("readonly", c["field"])],
+        style.configure("TEntry", padding=5)
+        style.configure("TCombobox", arrowcolor=c["muted"], padding=4)
+        style.map("TCombobox", fieldbackground=[("readonly", c["surface"])],
+                  background=[("active", c["hover"])],
+                  selectbackground=[("readonly", c["surface"])],
                   selectforeground=[("readonly", c["text"])])
-        self.option_add("*TCombobox*Listbox.background", c["field"])
+        self.option_add("*TCombobox*Listbox.background", c["surface"])
         self.option_add("*TCombobox*Listbox.foreground", c["text"])
-        self.option_add("*TCombobox*Listbox.selectBackground", c["select"])
+        self.option_add("*TCombobox*Listbox.selectBackground", c["selection"])
+        self.option_add("*TCombobox*Listbox.selectForeground", c["text"])
+        self.option_add("*TCombobox*Listbox.font", (FONT, 10))
 
-        style.configure("TLabelframe", background=c["bg"], bordercolor=c["border"],
-                        relief="solid", borderwidth=1)
-        style.configure("TLabelframe.Label", background=c["bg"], foreground=c["accent"],
-                        font=(FONT, 10, "bold"))
+        style.configure("TLabelframe", bordercolor=c["border"], lightcolor=c["border"],
+                        darkcolor=c["border"])
+        style.configure("TLabelframe.Label", font=(FONT, 10, "bold"))
 
-        style.configure("Treeview", background=c["field"], fieldbackground=c["field"],
-                        foreground=c["text"], rowheight=25, borderwidth=0)
-        style.map("Treeview", background=[("selected", c["select"])],
-                  foreground=[("selected", "#ffffff")])
-        style.configure("Treeview.Heading", background=c["card"], foreground=c["text"],
-                        relief="flat", font=(FONT, 10, "bold"), padding=(6, 5))
-        style.map("Treeview.Heading", background=[("active", c["hover"])])
+        style.configure("Treeview", rowheight=26, bordercolor=c["border"],
+                        lightcolor=c["border"], darkcolor=c["border"])
+        style.map("Treeview", background=[("selected", c["selection"])],
+                  foreground=[("selected", c["text"])])
+        style.configure("Treeview.Heading", background=c["bg"], relief="flat",
+                        lightcolor=c["bg"], darkcolor=c["border"], padding=(6, 5))
+        style.map("Treeview.Heading", background=[("active", c["hover"])],
+                  lightcolor=[("active", c["hover"])])
 
         style.configure("Horizontal.TProgressbar", background=c["accent"],
-                        troughcolor=c["field"], bordercolor=c["border"],
+                        troughcolor=c["border"], bordercolor=c["border"],
                         lightcolor=c["accent"], darkcolor=c["accent"])
         for orient in ("Vertical", "Horizontal"):
-            style.configure(orient + ".TScrollbar", background=c["card"],
+            style.configure(orient + ".TScrollbar", background=c["scroll"],
                             troughcolor=c["bg"], bordercolor=c["bg"],
-                            arrowcolor=c["muted"], lightcolor=c["card"],
-                            darkcolor=c["card"])
-            style.map(orient + ".TScrollbar", background=[("active", c["hover"])])
-        style.configure("TPanedwindow", background=c["bg"])
+                            arrowcolor=c["muted"], lightcolor=c["scroll"],
+                            darkcolor=c["scroll"], gripcount=0)
+            style.map(orient + ".TScrollbar",
+                      background=[("active", c["scroll_active"])],
+                      lightcolor=[("active", c["scroll_active"])],
+                      darkcolor=[("active", c["scroll_active"])])
+
+    def _make_dot_images(self):
+        """Create the small coloured dots shown in front of table rows."""
+        self.dots = {}
+        colours = {**CLASS_COLORS, **CONFIDENCE_COLORS, **STATUS_COLORS}
+        for name, colour in colours.items():
+            image = tk.PhotoImage(width=10, height=10)
+            for y in range(10):
+                for x in range(10):
+                    if (x - 4.5) ** 2 + (y - 4.5) ** 2 <= 20:
+                        image.put(colour, (x, y))
+            self.dots[name] = image
 
     # ------------------------------------------------------------------
     # Reusable widget helpers
@@ -188,9 +206,11 @@ class ForensicApp(tk.Tk):
         """Read-only text area with a scrollbar. Returns (frame, text widget)."""
         frame = ttk.Frame(parent)
         text = tk.Text(frame, height=height, wrap="word", relief="flat",
-                       bg=COLORS["field"], fg=COLORS["text"],
+                       bg=COLORS["surface"], fg=COLORS["text"],
                        insertbackground=COLORS["text"],
-                       selectbackground=COLORS["select"],
+                       selectbackground=COLORS["selection"],
+                       selectforeground=COLORS["text"],
+                       inactiveselectbackground=COLORS["selection"],
                        highlightthickness=1, highlightbackground=COLORS["border"],
                        highlightcolor=COLORS["border"], padx=10, pady=8,
                        font=(MONO, 10) if mono else (FONT, 10))
@@ -210,17 +230,22 @@ class ForensicApp(tk.Tk):
         widget.insert("1.0", content)
         widget.configure(state="disabled")
 
-    def _make_table(self, parent, columns):
+    def _make_table(self, parent, columns, dots=False):
         """
         Create a Treeview table with scrollbars.
         columns = list of (id, heading, width, anchor, stretch)
+        dots=True adds a narrow first column for the coloured status dot.
         Clicking a heading sorts the table by that column.
         """
         frame = ttk.Frame(parent)
-        tree = ttk.Treeview(frame, columns=[c[0] for c in columns], show="headings",
+        tree = ttk.Treeview(frame, columns=[c[0] for c in columns],
+                            show="tree headings" if dots else "headings",
                             selectmode="browse")
+        if dots:
+            tree.heading("#0", text="")
+            tree.column("#0", width=28, minwidth=28, stretch=False)
         for col_id, heading, width, anchor, stretch in columns:
-            tree.heading(col_id, text=heading,
+            tree.heading(col_id, text=heading, anchor=anchor,
                          command=lambda c=col_id: self._sort_table(tree, c, False))
             tree.column(col_id, width=width, minwidth=60, anchor=anchor, stretch=stretch)
         y_scroll = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
@@ -231,10 +256,6 @@ class ForensicApp(tk.Tk):
         x_scroll.grid(row=1, column=0, sticky="ew")
         frame.rowconfigure(0, weight=1)
         frame.columnconfigure(0, weight=1)
-        for name, colour in list(CLASS_COLORS.items()) + list(CONFIDENCE_COLORS.items()) \
-                + list(STATUS_COLORS.items()):
-            tree.tag_configure(name, foreground=colour)
-        tree.tag_configure(logic.NORMAL, foreground=COLORS["text"])
         return frame, tree
 
     def _sort_table(self, tree, column, reverse):
@@ -266,20 +287,17 @@ class ForensicApp(tk.Tk):
     # ------------------------------------------------------------------
 
     def _build_header(self):
-        header = ttk.Frame(self, style="Panel.TFrame", padding=(18, 12))
+        header = ttk.Frame(self, style="Header.TFrame", padding=(18, 12))
         header.pack(fill="x")
-        ttk.Label(header, text=logic.APP_TITLE, style="Title.TLabel").pack(anchor="w")
-        ttk.Label(header, style="PanelMuted.TLabel",
-                  text="Scenario 19 - examination of inaccessible / encrypted business "
-                       "files.  Read-only analysis: evidence is never modified, "
-                       "executed, decrypted or restored.").pack(anchor="w", pady=(2, 0))
-        tk.Frame(self, height=2, bg=COLORS["accent_dark"]).pack(fill="x")
+        ttk.Label(header, text="File Encryption Investigator",
+                  style="Header.TLabel").pack(anchor="w")
+        tk.Frame(self, height=1, bg=COLORS["border"]).pack(fill="x")
 
     def _build_status_bar(self):
-        bar = ttk.Frame(self, style="Panel.TFrame", padding=(14, 5))
+        bar = ttk.Frame(self, style="Status.TFrame", padding=(14, 5))
         bar.pack(side="bottom", fill="x")
-        ttk.Label(bar, textvariable=self.status_var, style="Panel.TLabel").pack(side="left")
-        ttk.Label(bar, text="Mode: READ-ONLY", style="PanelMuted.TLabel").pack(side="right")
+        tk.Frame(self, height=1, bg=COLORS["border"]).pack(side="bottom", fill="x")
+        ttk.Label(bar, textvariable=self.status_var, style="Status.TLabel").pack(side="left")
 
     def _build_notebook(self):
         self.notebook = ttk.Notebook(self)
@@ -311,6 +329,7 @@ class ForensicApp(tk.Tk):
         self.card_vars = {}
         cards = ttk.Frame(tab)
         cards.pack(fill="x")
+        title_height = tkfont.Font(font=(FONT, 10)).metrics("linespace") + 2
         card_list = [
             ("total", "Total files examined"),
             ("suspicious", "Potentially suspicious files"),
@@ -319,17 +338,26 @@ class ForensicApp(tk.Tk):
             ("status", "Investigation status"),
         ]
         for column, (key, title) in enumerate(card_list):
-            card = ttk.Frame(cards, style="Card.TFrame", padding=(16, 12))
-            card.grid(row=0, column=column, sticky="nsew", padx=(0 if column == 0 else 10, 0))
-            cards.columnconfigure(column, weight=1, uniform="cards")
+            card = tk.Frame(cards, bg=COLORS["surface"], pady=12,
+                            highlightthickness=1, highlightbackground=COLORS["border"],
+                            highlightcolor=COLORS["border"])
+            # Cards sit in even columns; odd columns are fixed 8 px gaps so that
+            # every card gets exactly the same width.
+            card.grid(row=0, column=2 * column, sticky="nsew")
+            cards.columnconfigure(2 * column, weight=1, uniform="cards")
+            if column:
+                cards.columnconfigure(2 * column - 1, minsize=8)
             value_var = tk.StringVar(value="0")
             caption_var = tk.StringVar(value="")
-            ttk.Label(card, text=title, style="CardTitle.TLabel",
-                      wraplength=190).pack(anchor="w")
+            # Titles get two lines of room so the numbers line up; the small
+            # right margin lets "Not started" fit at the minimum window width.
+            card.rowconfigure(0, minsize=2 * title_height)
+            ttk.Label(card, text=title, style="Muted.TLabel",
+                      wraplength=160).grid(row=0, column=0, sticky="nw", padx=(12, 2))
             value = ttk.Label(card, textvariable=value_var, style="CardValue.TLabel")
-            value.pack(anchor="w", pady=(4, 2))
+            value.grid(row=1, column=0, sticky="w", padx=(12, 2), pady=(4, 2))
             ttk.Label(card, textvariable=caption_var, style="CardCaption.TLabel",
-                      wraplength=200).pack(anchor="w")
+                      wraplength=160).grid(row=2, column=0, sticky="w", padx=(12, 2))
             self.card_vars[key] = (value_var, caption_var, value)
 
         # Classification breakdown
@@ -339,10 +367,9 @@ class ForensicApp(tk.Tk):
         for column, label in enumerate(logic.CLASSIFICATIONS):
             cell = ttk.Frame(breakdown)
             cell.grid(row=0, column=column, sticky="w", padx=(0, 30))
-            tk.Label(cell, text="\u25A0", fg=CLASS_COLORS[label], bg=COLORS["bg"],
-                     font=(FONT, 12)).pack(side="left")
+            ttk.Label(cell, image=self.dots[label]).pack(side="left")
             var = tk.StringVar(value="{}: 0".format(label))
-            ttk.Label(cell, textvariable=var).pack(side="left", padx=(4, 0))
+            ttk.Label(cell, textvariable=var).pack(side="left", padx=(6, 0))
             self.class_vars[label] = var
         self.backup_summary_var = tk.StringVar(value="Backup comparison: not performed.")
         ttk.Label(breakdown, textvariable=self.backup_summary_var,
@@ -351,33 +378,17 @@ class ForensicApp(tk.Tk):
 
         # Explanation panels
         lower = ttk.Frame(tab)
-        lower.pack(fill="both", expand=True, pady=(14, 0))
-        lower.columnconfigure(0, weight=3, uniform="lower")
-        lower.columnconfigure(1, weight=2, uniform="lower")
-        lower.rowconfigure(0, weight=1)
-
+        lower.pack(fill="x", pady=(14, 0))
+        lower.columnconfigure(0, weight=1)
+        
         explain = ttk.LabelFrame(lower, text="Identification is not decryption", padding=10)
-        explain.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
-        frame, text = self._make_text(explain, height=10)
-        frame.pack(fill="both", expand=True)
-        self._set_text(text, logic.IDENTIFICATION_VS_DECRYPTION)
-
-        safety = ttk.LabelFrame(lower, text="Forensic safety rules applied", padding=10)
-        safety.grid(row=0, column=1, sticky="nsew")
-        frame, text = self._make_text(safety, height=10)
-        frame.pack(fill="both", expand=True)
-        self._set_text(text, "\n".join([
-            "\u2022 Only folders you explicitly select are examined.",
-            "\u2022 Files are opened read-only; nothing is modified, renamed, "
-            "deleted, encrypted or restored.",
-            "\u2022 Metadata is recorded before content is read.",
-            "\u2022 SHA-256 hashes support integrity checks.",
-            "\u2022 Suspicious files are never executed.",
-            "\u2022 Symbolic links are not followed.",
-            "\u2022 Links in ransom notes are defanged and never opened.",
-            "\u2022 A suspicious extension alone is never treated as proof.",
-            "\u2022 Reports cannot be saved inside the evidence or backup folder.",
-        ]))
+        explain.grid(row=0, column=0, sticky="nsew")
+        explain.columnconfigure(0, weight=1)
+        short = ttk.Label(explain, text=logic.IDENTIFICATION_VS_DECRYPTION_SHORT,
+                          style="Muted.TLabel", justify="left", wraplength=900)
+        short.grid(row=0, column=0, sticky="w")
+        explain.bind("<Configure>",
+                     lambda e: short.configure(wraplength=max(200, e.width - 40)))
 
     def _update_dashboard(self):
         """Refresh dashboard figures from the latest results."""
@@ -421,8 +432,6 @@ class ForensicApp(tk.Tk):
             value_var, caption_var, label = self.card_vars[key]
             value_var.set(value)
             caption_var.set(caption)
-        status_label = self.card_vars["status"][2]
-        status_label.configure(font=(FONT, 18, "bold"))
         if self.results is not None and not self.busy:
             alert = int(self.card_vars["suspicious"][0].get()) > 0
             self.card_vars["suspicious"][2].configure(
@@ -473,10 +482,8 @@ class ForensicApp(tk.Tk):
         ttk.Label(run_box, textvariable=self.progress_var,
                   style="Muted.TLabel").grid(row=1, column=1, sticky="w", pady=(4, 0))
 
-        self._note(tab, "Only the folders selected above are examined. Files are opened "
-                        "read-only and are never executed. For best practice, examine a "
-                        "forensic copy of the evidence rather than the original "
-                        "media.").grid(row=3, column=0, sticky="w", pady=(10, 0))
+        self._note(tab, "Only the folders selected above are examined, read-only.").grid(
+            row=3, column=0, sticky="w", pady=(10, 0))
 
         log_box = ttk.LabelFrame(tab, text="Activity log", padding=10)
         log_box.grid(row=4, column=0, sticky="nsew", pady=(12, 0))
@@ -514,12 +521,7 @@ class ForensicApp(tk.Tk):
     def _build_metadata_tab(self, tab):
         self.metadata_count_var = tk.StringVar(value="No files examined yet.")
         ttk.Label(tab, text="File metadata analysis", style="Section.TLabel").pack(anchor="w")
-        self._note(tab, "Metadata is read before any content is read. 'Created' is "
-                        "shown where the operating system and file system record it "
-                        "(note: copying evidence gives files a new creation time). "
-                        "'Metadata changed' is the Linux ctime. Click a column heading "
-                        "to sort.").pack(anchor="w",
-                                                                         pady=(2, 8))
+        self._note(tab, "'Created' may show when the evidence was copied. Click a heading to sort.").pack(anchor="w", pady=(2, 8))
         frame, self.metadata_tree = self._make_table(tab, [
             ("name", "File name", 230, "w", False),
             ("ext", "Extension", 105, "w", False),
@@ -567,12 +569,8 @@ class ForensicApp(tk.Tk):
         self.class_filter.bind("<<ComboboxSelected>>", lambda e: self._fill_suspicious())
         self.class_filter.pack(side="right")
         ttk.Label(top, text="Show:").pack(side="right", padx=(0, 6))
-        self._note(tab, "Important: a suspicious extension alone is NOT proof of "
-                        "encryption. 'Possible encryption indicator' requires suspicious "
-                        "CONTENT (random-looking data or a damaged file header) together "
-                        "with a suspicious name or a second content indicator. Select a "
-                        "file to see every indicator.").pack(anchor="w",
-                                                                       pady=(2, 8))
+        self._note(tab, "A suspicious extension alone is not proof of encryption.").pack(
+            anchor="w", pady=(2, 8))
 
         panes = ttk.PanedWindow(tab, orient="vertical")
         panes.pack(fill="both", expand=True)
@@ -582,7 +580,7 @@ class ForensicApp(tk.Tk):
             ("entropy", "Entropy", 85, "e", False),
             ("class", "Classification", 245, "w", False),
             ("indicator", "Main indicator", 520, "w", True),
-        ])
+        ], dots=True)
         self.suspicious_tree.bind("<<TreeviewSelect>>", self._show_file_details)
         panes.add(frame, weight=3)
 
@@ -612,7 +610,7 @@ class ForensicApp(tk.Tk):
             entropy = "{:.2f}".format(record["entropy"]) if record["entropy"] is not None else "-"
             self.suspicious_tree.insert("", "end", iid=str(index), values=(
                 record["relative_path"], record["extension"] or "(none)", entropy,
-                record["classification"], main), tags=(record["classification"],))
+                record["classification"], main), image=self.dots.get(record["classification"], ""))
 
     def _show_file_details(self, _event=None):
         selection = self.suspicious_tree.selection()
@@ -660,11 +658,8 @@ class ForensicApp(tk.Tk):
     def _build_ransom_tab(self, tab):
         ttk.Label(tab, text="Ransom-note investigation", style="Section.TLabel").pack(
             anchor="w")
-        self._note(tab, "Searches file names (README, DECRYPT, RECOVER, HOW_TO_RESTORE, "
-                        "...) and text patterns (encryption claims, payment, bitcoin, "
-                        ".onion, deadlines). Notes are shown as plain, defanged text: "
-                        "nothing is executed and no links are opened.").pack(anchor="w",
-                                                                              pady=(2, 8))
+        self._note(tab, "Notes are shown as plain, defanged text; no links are opened.").pack(
+            anchor="w", pady=(2, 8))
         panes = ttk.PanedWindow(tab, orient="vertical")
         panes.pack(fill="both", expand=True)
         frame, self.ransom_tree = self._make_table(panes, [
@@ -672,7 +667,7 @@ class ForensicApp(tk.Tk):
             ("location", "File location", 320, "w", True),
             ("confidence", "Confidence", 115, "w", False),
             ("reason", "Why the file was flagged", 480, "w", True),
-        ])
+        ], dots=True)
         self.ransom_tree.bind("<<TreeviewSelect>>", self._show_ransom_preview)
         panes.add(frame, weight=2)
         lower = ttk.Frame(panes)
@@ -688,7 +683,7 @@ class ForensicApp(tk.Tk):
         for index, note in enumerate(notes):
             self.ransom_tree.insert("", "end", iid=str(index), values=(
                 note["name"], note["location"], note["confidence"],
-                "; ".join(note["reasons"])), tags=(note["confidence"],))
+                "; ".join(note["reasons"])), image=self.dots.get(note["confidence"], ""))
         if notes:
             self._set_text(self.ransom_preview, "Select a file above to see why it was "
                                                 "flagged and a safe preview of its text.")
@@ -714,10 +709,17 @@ class ForensicApp(tk.Tk):
     # ------------------------------------------------------------------
 
     def _build_backup_tab(self, tab):
-        ttk.Label(tab, text="Backup comparison", style="Section.TLabel").pack(anchor="w")
-        self._note(tab, "Files are matched by relative path and compared by size and "
-                        "SHA-256 hash. The comparison is read-only: nothing is copied, "
-                        "overwritten or restored.").pack(anchor="w", pady=(2, 8))
+        top = ttk.Frame(tab)
+        top.pack(fill="x")
+        ttk.Label(top, text="Backup comparison", style="Section.TLabel").pack(side="left")
+        self.status_filter = ttk.Combobox(top, state="readonly", width=32,
+                                          values=[ALL_STATUSES] + logic.BACKUP_STATUSES)
+        self.status_filter.set(ALL_STATUSES)
+        self.status_filter.bind("<<ComboboxSelected>>", lambda e: self._fill_backup())
+        self.status_filter.pack(side="right")
+        ttk.Label(top, text="Show:").pack(side="right", padx=(0, 6))
+        self._note(tab, "Files are matched by relative path and compared by size and SHA-256 "
+                        "hash.").pack(anchor="w", pady=(2, 8))
 
         controls = ttk.Frame(tab)
         controls.pack(fill="x")
@@ -734,16 +736,8 @@ class ForensicApp(tk.Tk):
         self.compare_button.grid(row=0, column=3, padx=(8, 0))
         self.action_buttons.append(self.compare_button)
 
-        summary_row = ttk.Frame(tab)
-        summary_row.pack(fill="x", pady=(10, 6))
         self.backup_detail_var = tk.StringVar(value="No comparison has been performed.")
-        ttk.Label(summary_row, textvariable=self.backup_detail_var).pack(side="left")
-        self.status_filter = ttk.Combobox(summary_row, state="readonly", width=32,
-                                          values=[ALL_STATUSES] + logic.BACKUP_STATUSES)
-        self.status_filter.set(ALL_STATUSES)
-        self.status_filter.bind("<<ComboboxSelected>>", lambda e: self._fill_backup())
-        self.status_filter.pack(side="right")
-        ttk.Label(summary_row, text="Show:").pack(side="right", padx=(0, 6))
+        ttk.Label(tab, textvariable=self.backup_detail_var).pack(anchor="w", pady=(10, 6))
 
         frame, self.backup_tree = self._make_table(tab, [
             ("path", "Relative path", 290, "w", False),
@@ -753,7 +747,7 @@ class ForensicApp(tk.Tk):
             ("ev_hash", "Evidence SHA-256", 175, "w", False),
             ("bk_hash", "Backup SHA-256", 175, "w", False),
             ("notes", "Notes", 560, "w", True),
-        ])
+        ], dots=True)
         frame.pack(fill="both", expand=True)
 
     def _fill_backup(self):
@@ -782,7 +776,7 @@ class ForensicApp(tk.Tk):
             self.backup_tree.insert("", "end", values=(
                 row["relative_path"], row["status"], size(row["evidence_size"]),
                 size(row["backup_size"]), short(row["evidence_sha256"]),
-                short(row["backup_sha256"]), row["notes"]), tags=(row["status"],))
+                short(row["backup_sha256"]), row["notes"]), image=self.dots.get(row["status"], ""))
 
     def _start_backup_comparison(self):
         if self.busy:
@@ -836,10 +830,8 @@ class ForensicApp(tk.Tk):
                               command=self._generate_report)
         generate.pack(side="right", padx=(0, 8))
         self.action_buttons.extend([save, generate])
-        self._note(tab, "The report separates observed evidence from interpretation and "
-                        "states clearly that no file was decrypted. It cannot be saved "
-                        "inside the evidence or backup folder.").pack(anchor="w",
-                                                                      pady=(2, 8))
+        self._note(tab, "The report cannot be saved inside the evidence or backup "
+                        "folder.").pack(anchor="w", pady=(2, 8))
         frame, self.report_view = self._make_text(tab, height=20, mono=True)
         self.report_view.configure(wrap="none")
         frame.pack(fill="both", expand=True)
