@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# kali_simulate_evidence.sh - HARMLESS attacker simulator for Scenario 19
+# kali_simulate_evidence.sh - HARMLESS attacker simulator for the encrypted-files lab
 #
 # Run this on the Kali Linux VM (isolated lab only). It creates a NEW, dedicated
 # lab directory containing disposable sample business files and suspicious-
@@ -14,11 +14,11 @@
 #   * It does not delete, spread, persist, or contact any network.
 #
 # Usage:   bash kali_simulate_evidence.sh [lab_directory]
-# Default: ~/scenario19_lab
+# Default: ~/forensic_lab
 # =============================================================================
 set -euo pipefail
 
-LAB_DIR="${1:-$HOME/scenario19_lab}"
+LAB_DIR="${1:-$HOME/forensic_lab}"
 BACKUP="$LAB_DIR/backup"        # clean copy taken BEFORE the incident
 EVIDENCE="$LAB_DIR/evidence"    # the employee's folder AFTER the incident
 
@@ -154,13 +154,13 @@ echo "[+] Simulated evidence created in evidence/"
 # --- Step 4: hash manifest and transfer package --------------------------------
 ( cd "$LAB_DIR" && find evidence backup -type f -print0 | sort -z \
       | xargs -0 sha256sum > manifest.sha256 )
-tar -czf "$LAB_DIR/scenario19_evidence.tar.gz" -C "$LAB_DIR" evidence backup manifest.sha256
-( cd "$LAB_DIR" && sha256sum scenario19_evidence.tar.gz > scenario19_evidence.tar.gz.sha256 )
+tar -czf "$LAB_DIR/lab_evidence.tar.gz" -C "$LAB_DIR" evidence backup manifest.sha256
+( cd "$LAB_DIR" && sha256sum lab_evidence.tar.gz > lab_evidence.tar.gz.sha256 )
 
 echo
 echo "[+] Done. Lab directory contents:"
 find "$LAB_DIR" -maxdepth 1 | sort | sed 's/^/    /'
 echo
 echo "Transfer these two files to the Ubuntu investigator VM:"
-echo "    $LAB_DIR/scenario19_evidence.tar.gz"
-echo "    $LAB_DIR/scenario19_evidence.tar.gz.sha256"
+echo "    $LAB_DIR/lab_evidence.tar.gz"
+echo "    $LAB_DIR/lab_evidence.tar.gz.sha256"
